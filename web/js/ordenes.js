@@ -1,0 +1,618 @@
+// Ingreso de equipos, detalle de la orden, estados, novedades y mensajes al cliente.
+import * as N from './nucleo.js';
+import * as db from './db.js';
+import * as C from './cripto.js';
+import * as M from './mensajes.js';
+import { numeroOrden } from './sync-core.js';
+import { $, $$, esc, toast, hoja, confirmar, pedirTexto, comprimir, tiempoRelativo, aInputFecha, deInputFecha, numero, icono } from './ui.js';
+import { dibujador, mostrar as mostrarPatron } from './patron.js';
+import { panelFirma } from './firma.js';
+import { clavePIN, titulo } from './app.js';
+
+const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
+const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo'];
+const ACCESORIOS = ['Cargador', 'Cable', 'Estuche', 'Vidrio templado', 'Caja', 'Lápiz'];
+const FALLAS = ['Pantalla rota', 'Cambio de batería', 'No carga', 'No enciende', 'Se mojó', 'Software / se reinicia', 'Cámara', 'Audio / micrófono', 'Pin de carga', 'Señal'];
+const CHEQUEO = [
+  ['enciende', 'Enciende', ['Sí', 'No', 'A veces']],
+  ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen']],
+  ['tactil', 'Táctil', ['Bien', 'Falla', 'No se pudo probar']],
+  ['golpes', 'Golpes / marco', ['Sin golpes', 'Golpes leves', 'Golpes fuertes', 'Doblado']],
+  ['tapa', 'Tapa trasera', ['Bien', 'Rayada', 'Rota']],
+  ['humedad', 'Humedad', ['No', 'Sí, mojado', 'Indicador activado']],
+  ['camaras', 'Cámaras', ['Bien', 'Falla', 'No se pudo probar']],
+  ['carga', 'Carga', ['Bien', 'No carga', 'Intermitente']],
+  ['botones', 'Botones', ['Bien', 'Falla']],
+  ['senal', 'Señal / SIM', ['Bien', 'Sin señal', 'No se pudo probar']],
+  ['cuenta', 'Cuenta iCloud / Google', ['No tiene', 'Activa (cliente da acceso)', 'Activa sin acceso', 'No sabe']],
+];
+const PASOS = ['Cliente', 'Equipo', 'Estado', 'Desbloqueo', 'Falla y valor', 'Firma'];
+
+function chips(nombre, opciones, valor, multiple = false) {
+  const vals = multiple ? (valor || []) : [valor];
+  return `<div class="chips envolver" data-chips="${nombre}" ${multiple ? 'data-multi' : ''}>${opciones.map((o) => {
+    const [v, t] = Array.isArray(o) ? o : [o, o];
+    return `<button type="button" class="chip ${vals.includes(v) ? 'on' : ''}" data-v="${esc(v)}">${esc(t)}</button>`;
+  }).join('')}</div>`;
+}
+function leerChips(raiz, nombre) {
+  const g = $(`[data-chips="${nombre}"]`, raiz);
+  const on = $$('.chip.on', g).map((c) => c.dataset.v);
+  return g.hasAttribute('data-multi') ? on : (on[0] || '');
+}
+function activarChips(raiz) {
+  raiz.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-chips] .chip');
+    if (!c) return;
+    const g = c.parentElement;
+    if (g.hasAttribute('data-multi')) c.classList.toggle('on');
+    else { const ya = c.classList.contains('on'); $$('.chip', g).forEach((x) => x.classList.remove('on')); if (!ya) c.classList.add('on'); }
+    g.dispatchEvent(new Event('cambio', { bubbles: true }));
+  });
+}
+
+// ====================== INGRESO / EDICIÓN ======================
+export async function vistaIngreso(el, idOrden) {
+  const cfg = await N.config();
+  const previa = idOrden ? await db.obtener('ordenes', idOrden) : null;
+  titulo(previa ? `Editar ${previa.numero}` : 'Nuevo ingreso', true);
+  const o = previa ? structuredClone(previa) : {
+    tipo: 'reparacion', cliente: {}, equipo: {}, recepcion: {}, accesorios: [], desbloqueo: { tipo: 'ninguno' },
+    estado: 'recibido', garantia_dias: cfg.garantia_dias, fotos_nuevas: [],
+  };
+  o.fotos_nuevas = [];
+  let desbloqueoTexto = '';        // valor en claro solo en memoria mientras se edita
+  let desbloqueoCambiado = false;
+  let paso = 0;
+  const pasos = previa ? PASOS.slice(0, 5) : PASOS;
+  let firma = null;
+
+  el.innerHTML = `<div class="pasos" id="pasos">${pasos.map((p, i) => `<span data-i="${i}">${i + 1}. ${p}</span>`).join('')}</div>
+    <form id="f-ing" class="pila" novalidate autocomplete="off">
+    <section data-paso="0" class="pila">
+      <h2>Tipo de ingreso</h2>
+      ${chips('tipo', TIPOS, o.tipo)}
+      <label class="lbl" id="lbl-ant" ${o.tipo === 'garantia' ? '' : 'hidden'}>Número de la orden anterior<input class="campo" name="orden_anterior" value="${esc(o.orden_anterior)}" placeholder="Ej. A-0012"></label>
+      <h2>Cliente</h2>
+      <label class="lbl">WhatsApp<input class="campo" name="c_whatsapp" type="tel" inputmode="tel" value="${esc(o.cliente.whatsapp)}" placeholder="300 123 4567"></label>
+      <div id="cli-previo"></div>
+      <label class="lbl">Nombre *<input class="campo" name="c_nombre" value="${esc(o.cliente.nombre)}" autocapitalize="words" required></label>
+      <label class="lbl">Correo<input class="campo" name="c_correo" type="email" inputmode="email" value="${esc(o.cliente.correo)}"></label>
+      <label class="lbl">Cédula (opcional)<input class="campo" name="c_documento" inputmode="numeric" value="${esc(o.cliente.documento)}"></label>
+      <p class="sec chico">Se necesita WhatsApp o correo para avisarle.</p>
+    </section>
+    <section data-paso="1" class="pila" hidden>
+      <h2>Equipo</h2>
+      ${chips('marca', MARCAS, o.equipo.marca)}
+      <label class="lbl">Marca<input class="campo" name="e_marca" value="${esc(o.equipo.marca)}" autocapitalize="words"></label>
+      <label class="lbl">Modelo<input class="campo" name="e_modelo" value="${esc(o.equipo.modelo)}" placeholder="Ej. Galaxy A52, iPhone 13"></label>
+      <label class="lbl">Color<input class="campo" name="e_color" value="${esc(o.equipo.color)}"></label>
+      <label class="lbl">IMEI o serie<input class="campo" name="e_imei" inputmode="numeric" value="${esc(o.equipo.imei)}" placeholder="Marca *#06# en el equipo"></label>
+      <h3>Accesorios que deja</h3>
+      ${chips('accesorios', ACCESORIOS, o.accesorios, true)}
+      <div class="dos">
+        <label class="lbl">SIM<select class="campo" name="sim">${['No deja', 'Deja SIM', 'Deja 2 SIM'].map((v) => `<option ${o.sim === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="lbl">Memoria<select class="campo" name="memoria">${['No deja', 'Deja memoria'].map((v) => `<option ${o.memoria === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      </div>
+    </section>
+    <section data-paso="2" class="pila" hidden>
+      <h2>Estado al recibir</h2>
+      ${CHEQUEO.map(([k, t, ops]) => `<div class="chequeo"><span>${t}</span>${chips('r_' + k, ops, o.recepcion[k])}</div>`).join('')}
+      <label class="lbl">Observaciones<textarea class="campo" name="r_obs" rows="2">${esc(o.recepcion.observaciones)}</textarea></label>
+      <h3>Fotos del equipo (opcional)</h3>
+      <div class="fotos" id="fotos-nuevas"></div>
+      <label class="btn sec">${icono('camara')} Tomar o elegir fotos<input type="file" accept="image/*" multiple hidden id="in-fotos"></label>
+    </section>
+    <section data-paso="3" class="pila" hidden>
+      <h2>Desbloqueo</h2>
+      ${chips('d_tipo', [['ninguno', 'Sin clave'], ['pin', 'PIN'], ['contrasena', 'Contraseña'], ['patron', 'Patrón']], o.desbloqueo?.tipo || 'ninguno')}
+      ${previa?.desbloqueo?.cifrado ? '<p class="sec chico">Ya hay una clave guardada (cifrada). Escribe o dibuja una nueva solo si quieres cambiarla.</p>' : ''}
+      <div id="d-texto" hidden><input class="campo grande" name="d_valor" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Escribe la clave"></div>
+      <div id="d-patron" hidden><div class="patron" id="patron"></div><p class="sec chico centro" id="patron-txt">Dibuja el patrón con el dedo. El punto grande marca el inicio.</p><button type="button" class="btn sec chico" id="patron-limpiar">Borrar patrón</button></div>
+      <p class="sec chico">${icono('candado')} Se guarda cifrada con el PIN de seguridad del taller.</p>
+    </section>
+    <section data-paso="4" class="pila" hidden>
+      <h2>Falla reportada</h2>
+      ${chips('fallas', FALLAS, [], true)}
+      <textarea class="campo" name="falla" rows="3" placeholder="Qué dice el cliente que le pasa">${esc(o.falla)}</textarea>
+      <label class="lbl">Diagnóstico<textarea class="campo" name="diagnostico" rows="2">${esc(o.diagnostico)}</textarea></label>
+      <label class="lbl">Repuestos<input class="campo" name="repuestos" value="${esc(o.repuestos)}"></label>
+      <h3>Tiempo estimado</h3>
+      <div class="chips envolver" id="atajos-fecha">
+        <button type="button" class="chip" data-h="3">3 horas</button><button type="button" class="chip" data-h="hoy">Hoy 6 p. m.</button>
+        <button type="button" class="chip" data-h="24">Mañana</button><button type="button" class="chip" data-h="72">3 días</button><button type="button" class="chip" data-h="168">1 semana</button>
+      </div>
+      <input class="campo" type="datetime-local" name="fecha_estimada" value="${aInputFecha(o.fecha_estimada)}">
+      <div class="dos">
+        <label class="lbl">Valor a cobrar<input class="campo" name="monto" inputmode="numeric" value="${o.monto || ''}" placeholder="$"></label>
+        <label class="lbl">Abono<input class="campo" name="abono" inputmode="numeric" value="${o.abono || ''}" placeholder="$"></label>
+      </div>
+      <div class="dos">
+        <label class="lbl">Invertido (opcional)<input class="campo" name="invertido" inputmode="numeric" value="${o.invertido || ''}" placeholder="Repuestos, $"></label>
+        <label class="lbl">Garantía (días)<input class="campo" name="garantia_dias" inputmode="numeric" value="${o.garantia_dias ?? cfg.garantia_dias}"></label>
+      </div>
+      <p class="sec chico" id="saldo"></p>
+    </section>
+    ${previa ? '' : `<section data-paso="5" class="pila" hidden>
+      <h2>Condiciones</h2>
+      <div class="condiciones" id="condiciones"></div>
+      <label class="check"><input type="checkbox" name="acepta"> El cliente acepta las condiciones y autoriza el tratamiento de sus datos</label>
+      <h3>Firma del cliente</h3>
+      <canvas class="firma" id="firma"></canvas>
+      <button type="button" class="btn sec chico" id="firma-limpiar">Borrar firma</button>
+    </section>`}
+    </form>
+    <div class="barra-accion"><button class="btn sec" id="b-atras">Atrás</button><button class="btn" id="b-sig">Siguiente</button></div>`;
+
+  const f = $('#f-ing', el);
+  activarChips(el);
+
+  // tipo de ingreso → orden anterior
+  el.addEventListener('cambio', (e) => {
+    const g = e.target.dataset.chips;
+    if (g === 'tipo') $('#lbl-ant', el).hidden = leerChips(el, 'tipo') !== 'garantia';
+    if (g === 'marca') f.e_marca.value = leerChips(el, 'marca');
+    if (g === 'd_tipo') pintarDesbloqueo();
+    if (g === 'fallas') {
+      const sel = leerChips(el, 'fallas');
+      const actual = f.falla.value.split(/\s*,\s*/).filter((x) => x && !FALLAS.includes(x));
+      f.falla.value = [...sel, ...actual].join(', ');
+    }
+  });
+
+  // cliente conocido por WhatsApp
+  f.c_whatsapp.addEventListener('change', async () => {
+    const t = M.telefonoInternacional(f.c_whatsapp.value);
+    if (!t || previa) return;
+    const prev = (await N.lista('ordenes')).filter((x) => M.telefonoInternacional(x.cliente?.whatsapp) === t).sort((a, b) => b.recibido_en - a.recibido_en);
+    if (!prev.length) return;
+    const c = prev[0].cliente;
+    $('#cli-previo', el).innerHTML = `<button type="button" class="aviso-cliente">Cliente conocido: <b>${esc(c.nombre)}</b> · ${prev.length} ${prev.length === 1 ? 'orden' : 'órdenes'}. Toca para usar sus datos.</button>`;
+    $('#cli-previo button', el).onclick = () => {
+      f.c_nombre.value = c.nombre || ''; f.c_correo.value = c.correo || ''; f.c_documento.value = c.documento || '';
+      $('#cli-previo', el).innerHTML = '';
+    };
+  });
+
+  // fotos
+  const pintarFotos = () => {
+    $('#fotos-nuevas', el).innerHTML = o.fotos_nuevas.map((b, i) => `<div class="foto"><img src="${URL.createObjectURL(b)}" alt=""><button type="button" data-q="${i}" aria-label="Quitar">×</button></div>`).join('');
+  };
+  $('#in-fotos', el).addEventListener('change', async (e) => {
+    for (const a of e.target.files) o.fotos_nuevas.push(await comprimir(a));
+    e.target.value = '';
+    pintarFotos();
+  });
+  $('#fotos-nuevas', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-q]');
+    if (b) { o.fotos_nuevas.splice(+b.dataset.q, 1); pintarFotos(); }
+  });
+
+  // desbloqueo
+  let patronCtl = null;
+  function pintarDesbloqueo() {
+    const t = leerChips(el, 'd_tipo') || 'ninguno';
+    $('#d-texto', el).hidden = !(t === 'pin' || t === 'contrasena');
+    $('#d-patron', el).hidden = t !== 'patron';
+    f.d_valor.setAttribute('inputmode', t === 'pin' ? 'numeric' : 'text');
+    f.d_valor.placeholder = t === 'pin' ? 'PIN del equipo' : 'Contraseña del equipo';
+    if (t === 'patron' && !patronCtl) {
+      patronCtl = dibujador($('#patron', el), (v) => {
+        desbloqueoTexto = v; desbloqueoCambiado = true;
+        $('#patron-txt', el).textContent = v ? `Patrón: ${v.split('-').length} puntos` : 'Dibuja el patrón con el dedo.';
+      });
+    }
+  }
+  f.d_valor.addEventListener('input', () => { desbloqueoTexto = f.d_valor.value; desbloqueoCambiado = true; });
+  $('#patron-limpiar', el).addEventListener('click', () => patronCtl?.limpiar());
+  pintarDesbloqueo();
+
+  // fecha estimada
+  $('#atajos-fecha', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-h]');
+    if (!b) return;
+    let d = new Date();
+    if (b.dataset.h === 'hoy') d.setHours(18, 0, 0, 0);
+    else {
+      d = new Date(Date.now() + Number(b.dataset.h) * 3600000);
+      if (Number(b.dataset.h) >= 24) d.setHours(17, 0, 0, 0);
+    }
+    f.fecha_estimada.value = aInputFecha(d.getTime());
+  });
+  const pintarSaldo = () => {
+    const m = numero(f.monto.value), a = numero(f.abono.value), inv = numero(f.invertido.value);
+    $('#saldo', el).textContent = m ? `Saldo: ${M.pesos(Math.max(0, m - a))}${inv ? ' · Ganancia estimada: ' + M.pesos(m - inv) : ''}` : '';
+  };
+  ['monto', 'abono', 'invertido'].forEach((k) => f[k].addEventListener('input', pintarSaldo));
+  pintarSaldo();
+
+  // condiciones + firma
+  const condicionesTexto = () => {
+    const extra = [];
+    if (leerChips(el, 'r_humedad').startsWith('Sí') || leerChips(el, 'r_humedad').startsWith('Indicador')) extra.push('Equipo mojado: el daño por líquido puede avanzar durante la revisión. No hay garantía sobre fallas distintas a la reparada y el equipo podría no volver a encender.');
+    if (leerChips(el, 'r_enciende') === 'No') extra.push('El equipo no enciende: no fue posible revisar pantalla, cámaras, táctil ni otras funciones al recibirlo.');
+    if (leerChips(el, 'tipo') === 'diagnostico') extra.push('Solo diagnóstico: el cliente decide si autoriza la reparación después de conocer el valor.');
+    if (leerChips(el, 'r_cuenta') === 'Activa sin acceso') extra.push('El equipo tiene una cuenta iCloud o Google activa sin acceso: algunas pruebas no se pueden hacer y el taller no responde por bloqueos de la cuenta.');
+    return [cfg.condiciones_ingreso, ...extra];
+  };
+
+  const irA = (i) => {
+    paso = Math.max(0, Math.min(pasos.length - 1, i));
+    $$('section[data-paso]', el).forEach((s) => { s.hidden = +s.dataset.paso !== paso; });
+    $$('#pasos span', el).forEach((s) => s.classList.toggle('on', +s.dataset.i <= paso));
+    $('#pasos span.on:last-of-type', el)?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    $('#b-atras', el).textContent = paso === 0 ? 'Cancelar' : 'Atrás';
+    $('#b-sig', el).textContent = paso === pasos.length - 1 ? 'Guardar ingreso' : 'Siguiente';
+    if (pasos[paso] === 'Firma') {
+      $('#condiciones', el).innerHTML = condicionesTexto().map((t) => `<p>${esc(t)}</p>`).join('');
+      if (!firma) firma = panelFirma($('#firma', el));
+    }
+    window.scrollTo(0, 0);
+  };
+  if (!previa) $('#firma-limpiar', el).addEventListener('click', () => firma?.limpiar());
+
+  const validarPaso = () => {
+    if (paso === 0) {
+      if (!f.c_nombre.value.trim()) return 'Escribe el nombre del cliente';
+      if (!f.c_whatsapp.value.trim() && !f.c_correo.value.trim()) return 'Escribe el WhatsApp o el correo del cliente';
+      if (f.c_correo.value && !/^\S+@\S+\.\S+$/.test(f.c_correo.value)) return 'Revisa el correo';
+    }
+    if (paso === 1 && !f.e_marca.value.trim() && !f.e_modelo.value.trim()) return 'Escribe al menos la marca o el modelo';
+    if (paso === 3) {
+      const t = leerChips(el, 'd_tipo') || 'ninguno';
+      const hayGuardada = previa?.desbloqueo?.cifrado && previa.desbloqueo.tipo === t;
+      if (t !== 'ninguno' && !desbloqueoTexto && !hayGuardada) return t === 'patron' ? 'Dibuja el patrón' : 'Escribe la clave';
+    }
+    if (pasos[paso] === 'Firma') {
+      if (!f.acepta.checked) return 'El cliente debe aceptar las condiciones';
+      if (firma?.vacio) return 'Falta la firma del cliente';
+    }
+    return '';
+  };
+
+  $('#b-atras', el).addEventListener('click', () => (paso === 0 ? history.back() : irA(paso - 1)));
+  $('#b-sig', el).addEventListener('click', async () => {
+    const err = validarPaso();
+    if (err) return toast(err, 'error');
+    if (paso < pasos.length - 1) return irA(paso + 1);
+    const b = $('#b-sig', el);
+    b.disabled = true;
+    try { await guardarOrden(); } catch (e) {
+      if (e.message !== 'cancelado') toast(e.message, 'error');
+      b.disabled = false;
+    }
+  });
+  $('#pasos', el).addEventListener('click', (e) => {
+    const s = e.target.closest('[data-i]');
+    if (s && +s.dataset.i < paso) irA(+s.dataset.i);
+  });
+
+  async function guardarOrden() {
+    const ahora = N.ahora();
+    const tipoDesb = leerChips(el, 'd_tipo') || 'ninguno';
+    let desbloqueo = { tipo: 'ninguno' };
+    if (tipoDesb !== 'ninguno') {
+      if (desbloqueoCambiado && desbloqueoTexto) {
+        const k = await clavePIN(null, { crearSiFalta: true });
+        desbloqueo = { tipo: tipoDesb, cifrado: { ...(await C.cifrar(k.clave, desbloqueoTexto)), sal: k.sal } };
+      } else desbloqueo = previa?.desbloqueo || { tipo: 'ninguno' };
+    }
+    const recepcion = { observaciones: f.r_obs.value.trim() };
+    for (const [k] of CHEQUEO) recepcion[k] = leerChips(el, 'r_' + k);
+    const datos = {
+      ...(previa || {}),
+      tipo: leerChips(el, 'tipo') || 'reparacion',
+      orden_anterior: f.orden_anterior.value.trim(),
+      cliente: { nombre: f.c_nombre.value.trim(), whatsapp: f.c_whatsapp.value.trim(), correo: f.c_correo.value.trim(), documento: f.c_documento.value.trim() },
+      equipo: { marca: f.e_marca.value.trim(), modelo: f.e_modelo.value.trim(), color: f.e_color.value.trim(), imei: f.e_imei.value.trim() },
+      accesorios: leerChips(el, 'accesorios'), sim: f.sim.value, memoria: f.memoria.value,
+      recepcion, desbloqueo,
+      falla: f.falla.value.trim(), diagnostico: f.diagnostico.value.trim(), repuestos: f.repuestos.value.trim(),
+      fecha_estimada: deInputFecha(f.fecha_estimada.value),
+      monto: numero(f.monto.value), abono: numero(f.abono.value), invertido: f.invertido.value ? numero(f.invertido.value) : null,
+      garantia_dias: numero(f.garantia_dias.value),
+    };
+    delete datos.fotos_nuevas;
+    if (!previa) {
+      const n = await N.siguienteNumero('orden');
+      Object.assign(datos, {
+        id: N.id(), numero: numeroOrden(N.estado.dispositivo.letra, n, cfg.prefijo || ''), estado: 'recibido',
+        recibido_en: ahora, recibido_por: N.estado.dispositivo.nombre, acepto_condiciones: true,
+        condiciones: condicionesTexto().join('\n'),
+      });
+    }
+    const guardada = await N.guardar('ordenes', datos);
+    for (const blob of o.fotos_nuevas) await N.guardarImagen(blob, { tabla: 'ordenes', id: guardada.id }, 'recepcion');
+    if (!previa) {
+      await N.guardarImagen(await firma.png(), { tabla: 'ordenes', id: guardada.id }, 'firma');
+      await N.guardar('eventos', { orden_id: guardada.id, tipo: 'estado', estado: 'recibido', texto: 'Equipo recibido', fecha: ahora, autor: N.estado.dispositivo.nombre });
+      toast(`Orden ${guardada.numero} guardada`, 'ok');
+      location.hash = `#/orden/${guardada.id}?enviar=recibido`;
+    } else {
+      await N.guardar('eventos', { orden_id: guardada.id, tipo: 'edicion', texto: 'Datos de la orden editados', fecha: ahora, autor: N.estado.dispositivo.nombre });
+      toast('Cambios guardados', 'ok');
+      history.back();
+    }
+  }
+  irA(0);
+}
+
+// ====================== DETALLE ======================
+export async function vistaOrden(el, id, q = new URLSearchParams()) {
+  const o = await db.obtener('ordenes', id);
+  if (!o || o.borrado) { el.innerHTML = '<div class="vacio">Esta orden no existe en este celular.</div>'; titulo('Orden', true); return; }
+  titulo(`Orden ${o.numero}`, true);
+  const cfg = await N.config();
+  const eventos = (await N.lista('eventos')).filter((e) => e.orden_id === id).sort((a, b) => b.fecha - a.fecha);
+  const fotos = await N.fotosDe(id);
+  const atrasada = M.ESTADOS_ABIERTOS.includes(o.estado) && o.fecha_estimada && o.fecha_estimada < N.ahora();
+  const eq = [o.equipo?.marca, o.equipo?.modelo, o.equipo?.color].filter(Boolean).join(' ');
+  const rec = o.recepcion || {};
+  const recTxt = CHEQUEO.filter(([k]) => rec[k]).map(([k, t]) => `<li><span>${t}</span><b class="${/rota|no|mojado|activ|falla|golpes f|doblado|sin/i.test(rec[k]) && !/^no$|no tiene/i.test(rec[k]) ? 'naranja' : ''}">${esc(rec[k])}</b></li>`).join('');
+  const ganancia = o.invertido != null && o.invertido !== '' ? (Number(o.monto) || 0) - Number(o.invertido) : null;
+
+  el.innerHTML = `
+    <div class="cabecera-orden">
+      <span class="estado grande e-${esc(o.estado)}">${esc(M.ESTADOS[o.estado])}</span>
+      ${o.estado === 'demorado' && o.motivo_demora ? `<p class="sec">Motivo: ${esc(o.motivo_demora)}</p>` : ''}
+      <p class="${atrasada ? 'rojo' : 'sec'}">${icono('reloj')} ${o.fecha_estimada ? (atrasada ? 'Atrasado: era para ' : 'Entrega estimada: ') + esc(M.fecha(o.fecha_estimada)) : 'Sin fecha estimada'}</p>
+      ${o.tipo && o.tipo !== 'reparacion' ? `<p class="etiqueta">${esc(TIPOS.find((t) => t[0] === o.tipo)?.[1] || o.tipo)}${o.orden_anterior ? ' · Orden anterior ' + esc(o.orden_anterior) : ''}</p>` : ''}
+    </div>
+    <div class="fila-botones">
+      <button class="btn" id="b-estado">Cambiar estado</button>
+      <button class="btn sec" id="b-msg">${icono('wa')} Mensaje</button>
+    </div>
+    <div class="tarjeta-plana">
+      <h3>${esc(o.cliente?.nombre)}</h3>
+      <p class="sec">${[o.cliente?.whatsapp, o.cliente?.correo].filter(Boolean).map(esc).join(' · ')}</p>
+      ${o.cliente?.whatsapp ? `<a class="btn sec chico" href="tel:${esc(o.cliente.whatsapp.replace(/\s/g, ''))}">Llamar</a>` : ''}
+    </div>
+    <div class="tarjeta-plana">
+      <h3>${esc(eq || 'Equipo')}</h3>
+      ${o.equipo?.imei ? `<p class="sec">IMEI/serie: <span class="mono">${esc(o.equipo.imei)}</span></p>` : ''}
+      ${o.accesorios?.length || o.sim !== 'No deja' || o.memoria !== 'No deja' ? `<p class="sec">Deja: ${esc([...(o.accesorios || []), o.sim !== 'No deja' ? o.sim : '', o.memoria !== 'No deja' ? o.memoria : ''].filter(Boolean).join(', ') || 'nada')}</p>` : ''}
+      ${recTxt ? `<ul class="lista-datos">${recTxt}</ul>` : ''}
+      ${rec.observaciones ? `<p class="sec">Obs.: ${esc(rec.observaciones)}</p>` : ''}
+    </div>
+    ${o.desbloqueo?.tipo && o.desbloqueo.tipo !== 'ninguno' ? `<div class="tarjeta-plana">
+      <h3>${icono('candado')} Desbloqueo: ${esc({ pin: 'PIN', contrasena: 'Contraseña', patron: 'Patrón' }[o.desbloqueo.tipo])}</h3>
+      ${o.desbloqueo.cifrado ? `<div id="desb"></div><div class="fila-botones"><button class="btn sec chico" id="b-ver">Ver (pide PIN)</button><button class="btn sec chico" id="b-borrar-clave">Borrar clave</button></div>` : '<p class="sec">Clave borrada.</p>'}
+    </div>` : ''}
+    <div class="tarjeta-plana">
+      <h3>Falla y diagnóstico</h3>
+      <p>${esc(o.falla || '—')}</p>
+      ${o.diagnostico ? `<p class="sec">Diagnóstico: ${esc(o.diagnostico)}</p>` : ''}
+      ${o.repuestos ? `<p class="sec">Repuestos: ${esc(o.repuestos)}</p>` : ''}
+    </div>
+    <div class="tarjeta-plana">
+      <h3>Valor</h3>
+      <dl class="datos">
+        <dt>Valor</dt><dd>${o.monto ? M.pesos(o.monto) : 'Por definir'}</dd>
+        <dt>Abono</dt><dd>${M.pesos(o.abono)}</dd>
+        <dt>Saldo</dt><dd class="${M.saldo(o) ? 'naranja' : ''}">${M.pesos(M.saldo(o))}</dd>
+        ${o.invertido != null && o.invertido !== '' ? `<dt>Invertido</dt><dd>${M.pesos(o.invertido)}</dd><dt>Ganancia</dt><dd>${M.pesos(ganancia)}</dd>` : ''}
+        <dt>Garantía</dt><dd>${Number(o.garantia_dias) || 0} días</dd>
+      </dl>
+      <button class="btn sec chico" id="b-abono">Registrar abono</button>
+    </div>
+    <div class="tarjeta-plana">
+      <h3>Fotos</h3>
+      <div class="fotos" id="fotos">${fotos.map((f) => `<div class="foto" data-fid="${esc(f.id)}"><span class="cargando"></span><small>${esc({ recepcion: 'Al recibir', firma: 'Firma', novedad: 'Novedad', entrega: 'Entrega' }[f.tipo] || f.tipo)}</small></div>`).join('') || '<p class="sec">Sin fotos.</p>'}</div>
+      <label class="btn sec chico">${icono('camara')} Agregar fotos<input type="file" accept="image/*" multiple hidden id="in-fotos-o"></label>
+    </div>
+    <div class="tarjeta-plana">
+      <div class="t-fila"><h3>Historial</h3><button class="btn chico" id="b-novedad">+ Novedad</button></div>
+      <ol class="historial">${eventos.map((e) => `<li><b>${esc(e.texto)}</b>${e.tipo === 'mensaje' ? ' ' + icono('wa', 'mini') : ''}<small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
+    </div>
+    <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a></div>
+    <p class="sec chico centro">Recibido ${esc(M.fecha(o.recibido_en))}${o.recibido_por ? ' por ' + esc(o.recibido_por) : ''}${o._sucio ? ' · pendiente por subir al PC' : ''}</p>`;
+
+  // fotos (se cargan del celular o del PC)
+  for (const div of $$('[data-fid]', el)) {
+    N.imagen(div.dataset.fid).then((b) => {
+      if (!b) { div.querySelector('.cargando').textContent = 'No disponible'; return; }
+      const url = URL.createObjectURL(b);
+      div.insertAdjacentHTML('afterbegin', `<img src="${url}" alt="">`);
+      div.querySelector('.cargando')?.remove();
+      div.onclick = () => hoja(`<img class="foto-grande" src="${url}" alt=""><button class="btn sec" data-cerrar>Cerrar</button>`);
+    });
+  }
+  $('#in-fotos-o', el).addEventListener('change', async (e) => {
+    for (const a of e.target.files) await N.guardarImagen(await comprimir(a), { tabla: 'ordenes', id }, 'novedad');
+    toast('Fotos guardadas', 'ok');
+    vistaOrden(el, id);
+  });
+
+  $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
+  $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: plantillaPorEstado(o.estado) }));
+  $('#b-novedad', el).addEventListener('click', () => novedad(o, el));
+  $('#b-abono', el).addEventListener('click', async () => {
+    const v = await pedirTexto('¿Cuánto abona el cliente?', { modo: 'numeric', placeholder: '$', boton: 'Registrar' });
+    if (!v || !numero(v)) return;
+    const n = numero(v);
+    await N.guardar('ordenes', { ...(await db.obtener('ordenes', id)), abono: (Number(o.abono) || 0) + n });
+    await N.guardar('eventos', { orden_id: id, tipo: 'pago', texto: `Abono de ${M.pesos(n)}`, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
+    vistaOrden(el, id);
+  });
+  $('#b-ver', el)?.addEventListener('click', async () => {
+    try {
+      const ci = o.desbloqueo.cifrado;
+      const k = await clavePIN(ci.sal);
+      const txt = await C.descifrar(k.clave, ci);
+      const caja = $('#desb', el);
+      if (o.desbloqueo.tipo === 'patron') {
+        caja.innerHTML = `<div class="patron chico"></div><p class="sec chico centro">${esc(txt)}</p>`;
+        mostrarPatron(caja.querySelector('.patron'), txt);
+      } else caja.innerHTML = `<p class="clave mono">${esc(txt)}</p>`;
+      setTimeout(() => { caja.innerHTML = ''; }, 60000);
+    } catch (e) {
+      if (e.message !== 'cancelado') toast(e.name === 'OperationError' ? 'PIN incorrecto' : e.message, 'error');
+    }
+  });
+  $('#b-borrar-clave', el)?.addEventListener('click', async () => {
+    if (!(await confirmar('¿Borrar la clave de desbloqueo de este equipo? Recomendado al entregarlo.'))) return;
+    await N.guardar('ordenes', { ...(await db.obtener('ordenes', id)), desbloqueo: { tipo: o.desbloqueo.tipo } });
+    vistaOrden(el, id);
+  });
+
+  if (q.get('enviar')) {
+    history.replaceState(null, '', '#/orden/' + id);
+    abrirMensajeria({ tipo: 'orden', registro: o, plantilla: q.get('enviar') });
+  }
+  if (q.get('demorar')) {
+    history.replaceState(null, '', '#/orden/' + id);
+    ponerEstado(o, 'demorado', el);
+  }
+}
+
+function plantillaPorEstado(e) {
+  return { recibido: 'recibido', demorado: 'demora', esperando_repuesto: 'demora', listo: 'listo', entregado: 'entregado', no_reparable: 'no_reparable' }[e] || 'actualizacion';
+}
+
+function cambiarEstado(o, el) {
+  const { el: h, cerrar } = hoja(`<h3>Cambiar estado</h3><div class="estados">${Object.entries(M.ESTADOS).map(([k, t]) => `<button class="btn-estado e-${k} ${o.estado === k ? 'actual' : ''}" data-e="${k}">${t}</button>`).join('')}</div>`);
+  h.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-e]');
+    if (!b) return;
+    cerrar();
+    ponerEstado(o, b.dataset.e, el);
+  });
+}
+
+async function ponerEstado(o, estado, el) {
+  const actual = await db.obtener('ordenes', o.id);
+  const cambios = { estado };
+  let texto = M.ESTADOS[estado];
+  if (estado === 'demorado' || estado === 'esperando_repuesto') {
+    const motivo = await pedirTexto(estado === 'demorado' ? 'Motivo de la demora' : '¿Qué repuesto se espera?', { valor: actual.motivo_demora || '', placeholder: estado === 'demorado' ? 'Ej. el repuesto llega el viernes' : 'Ej. pantalla original' });
+    if (motivo == null || (estado === 'demorado' && !motivo.trim())) return toast('Se necesita el motivo', 'error');
+    const dias = await pedirTexto('¿Cuántos días más? (nueva fecha estimada)', { modo: 'numeric', valor: '2', boton: 'Aceptar' });
+    cambios.motivo_demora = motivo.trim();
+    if (numero(dias)) { const d = new Date(N.ahora() + numero(dias) * 86400000); d.setHours(17, 0, 0, 0); cambios.fecha_estimada = d.getTime(); }
+    texto += motivo ? `: ${motivo.trim()}` : '';
+  }
+  if (estado === 'listo') cambios.listo_en = N.ahora();
+  if (estado === 'entregado' || estado === 'no_reparable') {
+    cambios.entregado_en = N.ahora();
+    const saldo = M.saldo(actual);
+    if (saldo > 0 && estado === 'entregado' && (await confirmar(`¿El cliente pagó el saldo de ${M.pesos(saldo)}?`, 'Sí, pagó', 'No'))) {
+      cambios.abono = Number(actual.monto) || 0;
+      texto += ` · pagó ${M.pesos(saldo)}`;
+    }
+  }
+  const nueva = await N.guardar('ordenes', { ...actual, ...cambios });
+  await N.guardar('eventos', { orden_id: o.id, tipo: 'estado', estado, texto, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
+  if (estado === 'entregado' && nueva.desbloqueo?.cifrado && (await confirmar('Equipo entregado. ¿Borrar su clave de desbloqueo?', 'Borrar', 'Conservar'))) {
+    await N.guardar('ordenes', { ...(await db.obtener('ordenes', o.id)), desbloqueo: { tipo: nueva.desbloqueo.tipo } });
+  }
+  await vistaOrden(el, o.id);
+  const plantilla = plantillaPorEstado(estado);
+  if (plantilla !== 'actualizacion' && (await confirmar(`Estado: ${M.ESTADOS[estado]}. ¿Avisar al cliente ahora?`, 'Avisar', 'Después'))) {
+    abrirMensajeria({ tipo: 'orden', registro: await db.obtener('ordenes', o.id), plantilla });
+  }
+}
+
+function novedad(o, el) {
+  const blobs = [];
+  const { el: h, cerrar } = hoja(`<h3>Novedad para el cliente</h3>
+    <form class="pila"><textarea class="campo" name="texto" rows="3" placeholder="Ej. Ya llegó el repuesto, mañana queda listo" required></textarea>
+    <div class="fotos" id="nv-fotos"></div>
+    <label class="btn sec">${icono('camara')} Agregar fotos<input type="file" accept="image/*" multiple hidden></label>
+    <label class="check"><input type="checkbox" name="enviar" checked> Enviar al cliente</label>
+    <button class="btn">Guardar novedad</button></form>`);
+  h.querySelector('input[type=file]').addEventListener('change', async (e) => {
+    for (const a of e.target.files) blobs.push(await comprimir(a));
+    h.querySelector('#nv-fotos').innerHTML = blobs.map((b) => `<div class="foto"><img src="${URL.createObjectURL(b)}" alt=""></div>`).join('');
+  });
+  h.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const texto = e.target.texto.value.trim();
+    if (!texto) return;
+    const ids = [];
+    for (const b of blobs) ids.push((await N.guardarImagen(b, { tabla: 'ordenes', id: o.id }, 'novedad', texto)).id);
+    await N.guardar('eventos', { orden_id: o.id, tipo: 'novedad', texto, fotos: ids, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
+    const enviar = e.target.enviar.checked;
+    cerrar();
+    await vistaOrden(el, o.id);
+    if (enviar) abrirMensajeria({ tipo: 'orden', registro: await db.obtener('ordenes', o.id), plantilla: 'actualizacion', texto, fotosIds: ids });
+  });
+}
+
+// ====================== MENSAJERÍA ======================
+/**
+ * Hoja para enviar un mensaje. WhatsApp no deja adjuntar fotos por enlace, así que las fotos
+ * se mandan con "Compartir con fotos" (menú del sistema: el usuario elige WhatsApp o Business).
+ */
+export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', fotosIds = null }) {
+  const cfg = await N.config();
+  const plat = M.plataforma();
+  const tel = tipo === 'orden' ? registro.cliente?.whatsapp : registro.comprador?.whatsapp;
+  const correo = tipo === 'orden' ? registro.cliente?.correo : registro.comprador?.correo;
+  const generar = (p) => (tipo === 'orden' ? M.mensajeOrden(p, registro, cfg, { texto }) : M.mensajeVenta(registro, cfg));
+  const asunto = (p) => (tipo === 'orden' ? M.asuntoOrden(p, registro, cfg) : `${cfg.nombre} · Compra ${registro.numero || ''}`);
+  const todas = await N.fotosDe(registro.id);
+  const fotos = todas.filter((f) => f.tipo !== 'firma');
+  const marcadas = new Set(fotosIds || (tipo === 'venta' ? fotos.map((f) => f.id) : []));
+  const puedeArchivos = !!navigator.canShare && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/jpeg' })], 'x.jpg', { type: 'image/jpeg' })] });
+  const preferida = await db.meta('wa_variante', 'auto');
+
+  const { el: h } = hoja(`
+    <h3>Mensaje al cliente</h3>
+    ${tipo === 'orden' ? `<select class="campo" id="m-pl">${Object.entries(M.PLANTILLAS).map(([k, t]) => `<option value="${k}" ${k === plantilla ? 'selected' : ''}>${t}</option>`).join('')}</select>` : ''}
+    <textarea class="campo mensaje" id="m-txt" rows="10"></textarea>
+    ${fotos.length ? `<p class="sec chico">Fotos para compartir (las fotos no viajan en el enlace de WhatsApp; usa “Compartir con fotos”):</p>
+      <div class="fotos selec" id="m-fotos">${fotos.map((f) => `<div class="foto ${marcadas.has(f.id) ? 'on' : ''}" data-fid="${esc(f.id)}"><span class="cargando"></span></div>`).join('')}</div>` : ''}
+    <div class="pila">
+      ${tel ? `<div class="fila-botones">
+        ${plat === 'otro' ? `<button class="btn wa" data-wa="auto">${icono('wa')} WhatsApp</button>`
+        : `<button class="btn wa" data-wa="personal">${icono('wa')} WhatsApp</button><button class="btn wa sec" data-wa="business">${icono('wa')} Business</button>`}
+      </div>` : '<p class="sec chico">El cliente no tiene WhatsApp registrado.</p>'}
+      ${puedeArchivos ? `<button class="btn sec" id="m-share">${icono('compartir')} Compartir con fotos</button>` : ''}
+      ${correo ? `<button class="btn sec" id="m-mail">${icono('correo')} Enviar por correo</button>` : ''}
+      <button class="btn sec chico" id="m-copiar">Copiar texto</button>
+    </div>
+    ${plat === 'ios' ? '<p class="sec chico">En iPhone, “Business” abre el enlace wa.me: si tienes las dos apps, iOS elige cuál abrir. Para escoger con seguridad usa “Compartir”.</p>' : ''}`);
+  const txt = $('#m-txt', h);
+  txt.value = generar(plantilla);
+  $('#m-pl', h)?.addEventListener('change', (e) => { plantilla = e.target.value; txt.value = generar(plantilla); });
+  for (const div of $$('[data-fid]', h)) {
+    N.imagen(div.dataset.fid).then((b) => { if (b) { div.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(b)}" alt="">`); div.querySelector('.cargando')?.remove(); } });
+    div.addEventListener('click', () => { div.classList.toggle('on'); if (div.classList.contains('on')) marcadas.add(div.dataset.fid); else marcadas.delete(div.dataset.fid); });
+  }
+  h.querySelector(`[data-wa="${preferida}"]`)?.classList.remove('sec');
+  const registrar = (canal) => N.guardar('eventos', {
+    orden_id: registro.id, tipo: 'mensaje', canal, plantilla,
+    texto: `Mensaje “${M.PLANTILLAS[plantilla] || 'venta'}” por ${canal}`, fecha: N.ahora(), autor: N.estado.dispositivo?.nombre,
+  });
+  const abrir = (url) => {
+    const a = document.createElement('a');
+    a.href = url;
+    if (url.startsWith('http')) { a.target = '_blank'; a.rel = 'noopener'; }
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  h.addEventListener('click', async (e) => {
+    const w = e.target.closest('[data-wa]');
+    if (w) {
+      await db.ponerMeta('wa_variante', w.dataset.wa);
+      abrir(M.enlaceWhatsApp(tel, txt.value, w.dataset.wa, plat));
+      registrar(w.dataset.wa === 'business' ? 'WhatsApp Business' : 'WhatsApp');
+    }
+  });
+  $('#m-mail', h)?.addEventListener('click', () => { abrir(M.enlaceCorreo(correo, asunto(plantilla), txt.value)); registrar('correo'); });
+  $('#m-copiar', h).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(txt.value); toast('Texto copiado', 'ok'); } catch { txt.select(); document.execCommand('copy'); toast('Texto copiado', 'ok'); }
+  });
+  $('#m-share', h)?.addEventListener('click', async () => {
+    const files = [];
+    for (const fid of marcadas) {
+      const b = await N.imagen(fid);
+      if (b) files.push(new File([b], `${registro.numero || 'foto'}-${files.length + 1}.jpg`, { type: b.type || 'image/jpeg' }));
+    }
+    try {
+      // WhatsApp en Android usa el texto como pie de foto; en iPhone a veces lo descarta: por eso también se copia.
+      try { await navigator.clipboard.writeText(txt.value); } catch { /* sin permiso de portapapeles */ }
+      await navigator.share(files.length ? { files, text: txt.value } : { text: txt.value });
+      registrar('compartir');
+    } catch (er) { if (er.name !== 'AbortError') toast('No se pudo compartir: ' + er.message, 'error'); }
+  });
+}

@@ -1,0 +1,303 @@
+"""Base de datos principal de Moviltec (SQLite) y reglas de sincronización.
+
+Modelo: cada registro sincronizable vive en la tabla `registros` como JSON, con
+- `id`: único global, lo genera el dispositivo que lo creó (prefijo de su letra + aleatorio),
+- `actualizado`: marca de tiempo (ms) de la última edición, en hora del servidor
+  (el cliente corrige su reloj con el desfase que le devuelve el servidor),
+- `por`: id del dispositivo que hizo la última edición,
+- `seq`: número creciente que asigna el servidor a cada cambio aceptado.
+
+Regla de conflictos: gana la edición más nueva; si empatan en tiempo, gana el id de
+dispositivo mayor (orden determinista igual en el PC y en los celulares).
+Reenviar el mismo cambio no hace nada (idempotente), así nada se duplica.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config")
+ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
+           "demorado", "listo", "entregado", "no_reparable")
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+MAX_DATOS = 200_000          # bytes de JSON por registro
+FUTURO_MAX_MS = 5 * 60_000   # tolerancia de relojes adelantados
+LOTE = 500                   # registros por respuesta de sincronización
+CODIGO_VIGENCIA_S = 15 * 60
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS registros(
+  tabla TEXT NOT NULL, id TEXT NOT NULL, datos TEXT NOT NULL,
+  actualizado INTEGER NOT NULL, por TEXT NOT NULL, borrado INTEGER NOT NULL DEFAULT 0,
+  seq INTEGER NOT NULL, PRIMARY KEY(tabla, id));
+CREATE INDEX IF NOT EXISTS ix_registros_seq ON registros(seq);
+CREATE TABLE IF NOT EXISTS dispositivos(
+  id TEXT PRIMARY KEY, letra TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL,
+  token_hash TEXT NOT NULL, creado INTEGER NOT NULL, ultimo_sync INTEGER,
+  ultima_ip TEXT, revocado INTEGER NOT NULL DEFAULT 0, total_subidos INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS codigos(codigo TEXT PRIMARY KEY, expira INTEGER NOT NULL, usado INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sync_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, dispositivo TEXT NOT NULL, fecha INTEGER NOT NULL,
+  enviados INTEGER NOT NULL, aplicados INTEGER NOT NULL, descargados INTEGER NOT NULL, detalle TEXT);
+CREATE TABLE IF NOT EXISTS archivos(id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes INTEGER NOT NULL, fecha INTEGER NOT NULL);
+CREATE VIEW IF NOT EXISTS v_ordenes AS SELECT id,
+  json_extract(datos,'$.numero') AS numero, json_extract(datos,'$.estado') AS estado,
+  json_extract(datos,'$.cliente.nombre') AS cliente, json_extract(datos,'$.cliente.whatsapp') AS whatsapp,
+  json_extract(datos,'$.equipo.marca') AS marca, json_extract(datos,'$.equipo.modelo') AS modelo,
+  json_extract(datos,'$.equipo.imei') AS imei, json_extract(datos,'$.monto') AS monto,
+  json_extract(datos,'$.abono') AS abono, json_extract(datos,'$.invertido') AS invertido,
+  json_extract(datos,'$.recibido_en') AS recibido_en, json_extract(datos,'$.fecha_estimada') AS fecha_estimada,
+  actualizado, por FROM registros WHERE tabla='ordenes' AND borrado=0;
+CREATE VIEW IF NOT EXISTS v_ventas AS SELECT id,
+  json_extract(datos,'$.numero') AS numero, json_extract(datos,'$.modelo') AS modelo,
+  json_extract(datos,'$.imei') AS imei, json_extract(datos,'$.precio') AS precio,
+  json_extract(datos,'$.costo') AS costo, json_extract(datos,'$.comprador.nombre') AS comprador,
+  json_extract(datos,'$.fecha') AS fecha, actualizado, por FROM registros WHERE tabla='ventas' AND borrado=0;
+"""
+
+
+def ahora_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def letra_para(n: int) -> str:
+    """0->A, 25->Z, 26->AA ..."""
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+class ErrorDatos(ValueError):
+    pass
+
+
+def _num(d: dict, campo: str):
+    v = d.get(campo)
+    if v is None or v == "":
+        return
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+        raise ErrorDatos(f"'{campo}' debe ser un número mayor o igual a 0")
+
+
+def validar(tabla: str, datos) -> None:
+    """Revisión mínima de lo que llega de los celulares (no confiamos en el cliente)."""
+    if not isinstance(datos, dict):
+        raise ErrorDatos("los datos deben ser un objeto")
+    if len(json.dumps(datos, ensure_ascii=False).encode()) > MAX_DATOS:
+        raise ErrorDatos("registro demasiado grande")
+    if tabla == "ordenes":
+        cli = datos.get("cliente")
+        if not isinstance(cli, dict) or not str(cli.get("nombre", "")).strip():
+            raise ErrorDatos("la orden necesita el nombre del cliente")
+        if not (str(cli.get("whatsapp", "")).strip() or str(cli.get("correo", "")).strip()):
+            raise ErrorDatos("la orden necesita WhatsApp o correo del cliente")
+        if datos.get("estado") not in ESTADOS:
+            raise ErrorDatos("estado no válido")
+        if datos.get("estado") == "demorado" and not str(datos.get("motivo_demora", "")).strip():
+            raise ErrorDatos("el estado demorado necesita un motivo")
+        for c in ("monto", "abono", "invertido"):
+            _num(datos, c)
+        desb = datos.get("desbloqueo")
+        if desb not in (None, {}) and isinstance(desb, dict) and desb.get("tipo") not in (None, "ninguno"):
+            # nunca se acepta la clave en claro: debe venir cifrada (iv + ct)
+            if "valor" in desb or not isinstance(desb.get("cifrado"), dict):
+                raise ErrorDatos("el desbloqueo debe venir cifrado")
+    elif tabla == "eventos":
+        if not str(datos.get("orden_id", "")).strip():
+            raise ErrorDatos("el evento necesita orden_id")
+    elif tabla == "fotos":
+        if not str(datos.get("ref_id", "")).strip():
+            raise ErrorDatos("la foto necesita ref_id")
+    elif tabla == "ventas":
+        if not str(datos.get("modelo", "")).strip():
+            raise ErrorDatos("la venta necesita el modelo")
+        for c in ("precio", "costo"):
+            _num(datos, c)
+
+
+class Base:
+    def __init__(self, ruta: Path | str):
+        self.ruta = str(ruta)
+        self._lock = threading.Lock()
+        self.con = sqlite3.connect(self.ruta, check_same_thread=False, isolation_level=None)
+        self.con.row_factory = sqlite3.Row
+        self.con.execute("PRAGMA journal_mode=WAL")
+        self.con.executescript(ESQUEMA)
+
+    def cerrar(self):
+        self.con.close()
+
+    # ---------- emparejamiento ----------
+    def nuevo_codigo(self) -> str:
+        codigo = f"{secrets.randbelow(1_000_000):06d}"
+        with self._lock:
+            self.con.execute("DELETE FROM codigos WHERE expira < ? OR usado=1", (int(time.time()),))
+            self.con.execute("INSERT OR REPLACE INTO codigos VALUES(?,?,0)",
+                             (codigo, int(time.time()) + CODIGO_VIGENCIA_S))
+        return codigo
+
+    def emparejar(self, codigo: str | None, nombre: str, local: bool = False) -> dict:
+        """Canjea un código de un solo uso por un dispositivo y su token. `local` = desde el PC."""
+        nombre = (nombre or "").strip()[:40] or ("PC" if local else "Celular")
+        with self._lock:
+            if not local:
+                fila = self.con.execute("SELECT * FROM codigos WHERE codigo=?", (str(codigo or ""),)).fetchone()
+                if not fila or fila["usado"] or fila["expira"] < time.time():
+                    raise ErrorDatos("Código no válido o vencido. Genera uno nuevo en el PC.")
+                self.con.execute("UPDATE codigos SET usado=1 WHERE codigo=?", (fila["codigo"],))
+            n = self.con.execute("SELECT COUNT(*) FROM dispositivos").fetchone()[0]
+            letra = letra_para(n)
+            disp_id = "d" + secrets.token_hex(6)
+            token = secrets.token_urlsafe(32)
+            self.con.execute(
+                "INSERT INTO dispositivos(id,letra,nombre,token_hash,creado) VALUES(?,?,?,?,?)",
+                (disp_id, letra, nombre, hash_token(token), ahora_ms()))
+        return {"dispositivo": {"id": disp_id, "letra": letra, "nombre": nombre}, "token": token}
+
+    def autenticar(self, token: str | None) -> dict | None:
+        if not token:
+            return None
+        fila = self.con.execute("SELECT * FROM dispositivos WHERE token_hash=? AND revocado=0",
+                                (hash_token(token),)).fetchone()
+        return dict(fila) if fila else None
+
+    def revocar(self, disp_id: str) -> None:
+        with self._lock:
+            self.con.execute("UPDATE dispositivos SET revocado=1 WHERE id=?", (disp_id,))
+
+    def dispositivos(self) -> list[dict]:
+        return [{k: r[k] for k in r.keys() if k != "token_hash"}
+                for r in self.con.execute("SELECT * FROM dispositivos ORDER BY creado")]
+
+    # ---------- sincronización ----------
+    def seq_actual(self) -> int:
+        return self.con.execute("SELECT COALESCE(MAX(seq),0) FROM registros").fetchone()[0]
+
+    def _aplicar(self, disp: dict, c: dict, ahora: int) -> str:
+        tabla, rid = c.get("tabla"), c.get("id")
+        if tabla not in TABLAS:
+            raise ErrorDatos("tabla desconocida")
+        if not isinstance(rid, str) or not ID_RE.match(rid):
+            raise ErrorDatos("id no válido")
+        act = c.get("actualizado")
+        if isinstance(act, bool) or not isinstance(act, int) or act <= 0:
+            raise ErrorDatos("'actualizado' debe ser un entero en ms")
+        act = min(act, ahora + FUTURO_MAX_MS)   # un reloj adelantado no gana para siempre
+        borrado = 1 if c.get("borrado") else 0
+        datos = c.get("datos") or {}
+        if not borrado:
+            validar(tabla, datos)
+        por = disp["id"]
+        ex = self.con.execute("SELECT actualizado, por FROM registros WHERE tabla=? AND id=?",
+                              (tabla, rid)).fetchone()
+        if ex and (act, por) <= (ex["actualizado"], ex["por"]):
+            return "ignorado"  # ya está esta versión o una más nueva
+        seq = self.seq_actual() + 1
+        self.con.execute(
+            "INSERT INTO registros(tabla,id,datos,actualizado,por,borrado,seq) VALUES(?,?,?,?,?,?,?) "
+            "ON CONFLICT(tabla,id) DO UPDATE SET datos=excluded.datos, actualizado=excluded.actualizado,"
+            " por=excluded.por, borrado=excluded.borrado, seq=excluded.seq",
+            (tabla, rid, json.dumps(datos, ensure_ascii=False, separators=(",", ":")), act, por, borrado, seq))
+        return "nuevo" if not ex else "actualizado"
+
+    def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "") -> dict:
+        ahora = ahora_ms()
+        resultado = {"nuevo": 0, "actualizado": 0, "ignorado": 0}
+        rechazados = []
+        por_tabla: dict[str, int] = {}
+        with self._lock:
+            self.con.execute("BEGIN IMMEDIATE")
+            try:
+                for c in cambios if isinstance(cambios, list) else []:
+                    try:
+                        r = self._aplicar(disp, c if isinstance(c, dict) else {}, ahora)
+                        resultado[r] += 1
+                        if r == "nuevo":
+                            por_tabla[c["tabla"]] = por_tabla.get(c["tabla"], 0) + 1
+                    except ErrorDatos as e:
+                        rechazados.append({"tabla": (c or {}).get("tabla"), "id": (c or {}).get("id"),
+                                           "motivo": str(e)})
+                self.con.execute("COMMIT")
+            except Exception:
+                self.con.execute("ROLLBACK")
+                raise
+            filas = self.con.execute(
+                "SELECT * FROM registros WHERE seq > ? ORDER BY seq LIMIT ?", (int(desde or 0), LOTE + 1)
+            ).fetchall()
+            mas = len(filas) > LOTE
+            filas = filas[:LOTE]
+            salida = [{"tabla": f["tabla"], "id": f["id"], "datos": json.loads(f["datos"]),
+                       "actualizado": f["actualizado"], "por": f["por"], "borrado": bool(f["borrado"]),
+                       "seq": f["seq"]} for f in filas]
+            hasta = salida[-1]["seq"] if salida else max(int(desde or 0), 0)
+            aplicados = resultado["nuevo"] + resultado["actualizado"]
+            self.con.execute(
+                "UPDATE dispositivos SET ultimo_sync=?, ultima_ip=?, total_subidos=total_subidos+? WHERE id=?",
+                (ahora, ip, aplicados, disp["id"]))
+            if aplicados or rechazados:
+                self.con.execute(
+                    "INSERT INTO sync_log(dispositivo,fecha,enviados,aplicados,descargados,detalle) VALUES(?,?,?,?,?,?)",
+                    (disp["id"], ahora, len(cambios or []), aplicados, len(salida),
+                     json.dumps({"nuevos_por_tabla": por_tabla, "rechazados": len(rechazados)})))
+        return {"resultado": resultado, "rechazados": rechazados, "cambios": salida,
+                "hasta": hasta, "mas": mas, "hora_servidor": ahora}
+
+    def registro(self, tabla: str, rid: str) -> dict | None:
+        f = self.con.execute("SELECT * FROM registros WHERE tabla=? AND id=?", (tabla, rid)).fetchone()
+        if not f:
+            return None
+        return {"datos": json.loads(f["datos"]), "actualizado": f["actualizado"], "por": f["por"],
+                "borrado": bool(f["borrado"]), "seq": f["seq"]}
+
+    def contar(self, tabla: str) -> int:
+        return self.con.execute("SELECT COUNT(*) FROM registros WHERE tabla=? AND borrado=0", (tabla,)).fetchone()[0]
+
+    def registro_sync(self, limite: int = 30) -> list[dict]:
+        q = ("SELECT s.*, d.nombre, d.letra FROM sync_log s LEFT JOIN dispositivos d ON d.id=s.dispositivo "
+             "ORDER BY s.id DESC LIMIT ?")
+        out = []
+        for r in self.con.execute(q, (limite,)):
+            d = dict(r)
+            d["detalle"] = json.loads(d["detalle"] or "{}")
+            out.append(d)
+        return out
+
+    # ---------- archivos (fotos y firmas) ----------
+    def guardar_archivo(self, carpeta: Path, fid: str, mime: str, cuerpo: bytes) -> bool:
+        if not ID_RE.match(fid or ""):
+            raise ErrorDatos("id no válido")
+        if mime not in ("image/jpeg", "image/png", "image/webp"):
+            raise ErrorDatos("tipo de archivo no permitido")
+        destino = carpeta / fid
+        with self._lock:
+            if self.con.execute("SELECT 1 FROM archivos WHERE id=?", (fid,)).fetchone() and destino.exists():
+                return False  # ya estaba: subir dos veces no duplica
+            carpeta.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(cuerpo)
+            self.con.execute("INSERT OR REPLACE INTO archivos VALUES(?,?,?,?)", (fid, mime, len(cuerpo), ahora_ms()))
+        return True
+
+    def archivo(self, carpeta: Path, fid: str):
+        if not ID_RE.match(fid or ""):
+            return None
+        f = self.con.execute("SELECT mime FROM archivos WHERE id=?", (fid,)).fetchone()
+        ruta = carpeta / fid
+        if not f or not ruta.exists():
+            return None
+        return f["mime"], ruta.read_bytes()
+
+    def ids_archivos(self) -> set[str]:
+        return {r[0] for r in self.con.execute("SELECT id FROM archivos")}

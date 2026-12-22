@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moviltec · Panel del PC</title>
+<link rel="icon" href="/iconos/icono.svg" type="image/svg+xml">
+<style>
+  :root { --bg:#0b0b0c; --sup:#141416; --borde:#2a2a2e; --texto:#f5f5f4; --sec:#a1a1aa; --naranja:#ff7a00; --naranja2:#ff9a3d; --verde:#3ddc84; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--texto); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:16px 28px; border-bottom:1px solid var(--borde); }
+  header h1 { font-size:1.25rem; margin:0; flex:1; }
+  header img { width:36px; height:36px; }
+  main { display:grid; grid-template-columns: minmax(320px, 420px) 1fr; gap:20px; padding:20px 28px; max-width:1300px; }
+  .caja { background:var(--sup); border:1px solid var(--borde); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:10px; }
+  h2 { font-size:1.05rem; margin:0; }
+  .sec { color:var(--sec); } .chico { font-size:.85rem; }
+  .qr { background:#fff; border-radius:12px; padding:10px; align-self:center; line-height:0; }
+  .qr svg { width:260px; height:260px; }
+  .qr.mini svg { width:150px; height:150px; }
+  .codigo { font:800 2.4rem ui-monospace,Consolas,monospace; letter-spacing:.25em; text-align:center; color:var(--naranja); }
+  .url { font-family:ui-monospace,Consolas,monospace; font-size:.85rem; word-break:break-all; background:#0f0f11; padding:8px 10px; border-radius:8px; }
+  button, .btn { background:var(--naranja); color:#111; border:0; border-radius:12px; padding:12px 16px; font:inherit; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; }
+  .btn.sec, button.sec { background:#1c1c1f; color:var(--texto); border:1px solid var(--borde); font-weight:600; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--borde); font-size:.92rem; }
+  th { color:var(--sec); font-weight:600; }
+  .letra { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:8px; background:var(--naranja); color:#111; font-weight:800; }
+  .ok { color:var(--verde); } .aviso { color:var(--naranja2); }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .stat { background:#0f0f11; border:1px solid var(--borde); border-radius:12px; padding:12px; font-size:1.6rem; font-weight:800; }
+  .stat small { display:block; font-size:.75rem; color:var(--sec); font-weight:500; }
+  .flash { animation: flash 2.5s ease-out; }
+  @keyframes flash { from { background:#3a1f05; } to { background:transparent; } }
+  .pasos { margin:0; padding-left:20px; color:var(--sec); }
+  .pasos li { margin:4px 0; }
+  .alerta { background:#3a1414; color:#ffb4b4; border-radius:10px; padding:10px; }
+  .col { display:flex; flex-direction:column; gap:20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <img src="/iconos/icono.svg" alt="">
+  <h1>Moviltec · Panel del PC</h1>
+  <a class="btn" href="/" target="_blank">Abrir la app en este PC</a>
+</header>
+<main>
+  <div class="col">
+    <section class="caja">
+      <h2>Emparejar un celular</h2>
+      <ol class="pasos">
+        <li>Conecta el celular al <b>mismo Wi-Fi</b> que este PC.</li>
+        <li id="paso-cert">Solo la primera vez: instala el certificado del taller (QR de abajo).</li>
+        <li>Escanea este QR con la cámara y toca <b>Emparejar</b>.</li>
+      </ol>
+      <div class="qr" id="qr"></div>
+      <div class="codigo" id="codigo">······</div>
+      <p class="sec chico" style="text-align:center">Código de un solo uso. Vence en 10 minutos.</p>
+      <div class="url" id="url"></div>
+      <button class="sec" id="nuevo">Generar otro código</button>
+    </section>
+    <section class="caja" id="caja-cert">
+      <h2>Certificado del taller (una vez por celular)</h2>
+      <p class="sec chico">Permite que la app funcione sin conexión y use la cámara. Escanéalo con el celular y sigue los pasos.</p>
+      <div class="qr mini" id="qr-cert"></div>
+      <div class="url" id="url-cert"></div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="caja">
+      <h2>Base de datos del taller</h2>
+      <div class="stats" id="stats"></div>
+      <p class="sec chico">Archivo: <span class="url" style="padding:2px 6px">datos/moviltec.db</span> · Fotos en <span class="url" style="padding:2px 6px">datos/fotos</span></p>
+    </section>
+    <section class="caja">
+      <h2>Celulares emparejados</h2>
+      <table><thead><tr><th></th><th>Nombre</th><th>Última sincronización</th><th>Registros subidos</th><th>IP</th><th></th></tr></thead><tbody id="disp"></tbody></table>
+    </section>
+    <section class="caja">
+      <h2>Actividad de sincronización</h2>
+      <p class="sec chico">Aquí ves cuándo un celular que estuvo trabajando sin conexión vuelve y sube lo que registró.</p>
+      <table><thead><tr><th>Hora</th><th>Dispositivo</th><th>Qué subió</th><th>Bajó</th></tr></thead><tbody id="log"></tbody></table>
+    </section>
+  </div>
+</main>
+<script>
+const NOMBRES = { ordenes: 'ingresos/órdenes', eventos: 'novedades', fotos: 'fotos', ventas: 'ventas', config: 'ajustes' };
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hora = (ms) => ms ? new Date(ms).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+let ultimoLog = null;
+async function cargar(post = false) {
+  const r = await fetch(post ? '/api/admin/codigo' : '/api/admin/estado', { method: post ? 'POST' : 'GET' });
+  const d = await r.json();
+  document.getElementById('qr').innerHTML = d.qr_svg ? `<img alt="QR" src="${d.qr_svg}" style="width:260px;height:260px">` : '<p style="color:#111">Sin red local</p>';
+  document.getElementById('codigo').textContent = d.codigo;
+  document.getElementById('url').textContent = d.urls[0] || 'No se encontró una IP de red local. Conecta el PC al Wi-Fi.';
+  document.getElementById('qr-cert').innerHTML = d.qr_instalar_svg ? `<img alt="QR" src="${d.qr_instalar_svg}" style="width:150px;height:150px">` : '';
+  document.getElementById('url-cert').textContent = d.url_instalar;
+  if (!d.https) {
+    document.getElementById('caja-cert').innerHTML = '<h2>Sin HTTPS</h2><p class="alerta">No se encontró openssl (viene con Git para Windows). Los celulares pueden usar la app, pero no podrán trabajar sin conexión hasta activar HTTPS.</p>';
+    document.getElementById('paso-cert').remove();
+  }
+  const t = d.totales;
+  document.getElementById('stats').innerHTML = [['ordenes', 'Órdenes'], ['ventas', 'Ventas'], ['eventos', 'Novedades'], ['fotos', 'Fotos']]
+    .map(([k, n]) => `<div class="stat">${t[k]}<small>${n}</small></div>`).join('');
+  document.getElementById('disp').innerHTML = d.dispositivos.map((x) => `<tr>
+    <td><span class="letra">${esc(x.letra)}</span></td><td>${esc(x.nombre)}${x.revocado ? ' <span class="aviso">(desconectado)</span>' : ''}</td>
+    <td class="${x.ultimo_sync && Date.now() - x.ultimo_sync < 60000 ? 'ok' : ''}">${hora(x.ultimo_sync)}</td>
+    <td>${x.total_subidos}</td><td>${esc(x.ultima_ip || '')}</td>
+    <td>${x.revocado ? '' : `<button class="sec" data-rev="${esc(x.id)}">Desconectar</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="sec">Todavía no hay celulares.</td></tr>';
+  const primero = d.registro[0]?.id;
+  document.getElementById('log').innerHTML = d.registro.map((s) => {
+    const qu = Object.entries(s.detalle.nuevos_por_tabla || {}).map(([k, n]) => `${n} ${NOMBRES[k] || k} nuevos`);
+    const act = s.aplicados - Object.values(s.detalle.nuevos_por_tabla || {}).reduce((a, b) => a + b, 0);
+    if (act > 0) qu.push(`${act} cambios`);
+    if (s.detalle.rechazados) qu.push(`<span class="aviso">${s.detalle.rechazados} rechazados</span>`);
+    return `<tr class="${ultimoLog !== null && s.id > ultimoLog ? 'flash' : ''}"><td>${hora(s.fecha)}</td><td><span class="letra">${esc(s.letra)}</span> ${esc(s.nombre)}</td><td>${qu.join(', ') || '—'}</td><td>${s.descargados}</td></tr>`;
+  }).join('') || '<tr><td colspan="4" class="sec">Sin actividad todavía.</td></tr>';
+  ultimoLog = primero ?? 0;
+}
+document.getElementById('nuevo').onclick = () => cargar(true);
+document.getElementById('disp').onclick = async (e) => {
+  const b = e.target.closest('[data-rev]');
+  if (b && confirm('¿Desconectar este celular? Tendrá que emparejarse de nuevo.')) { await fetch('/api/admin/revocar/' + b.dataset.rev, { method: 'POST' }); cargar(); }
+};
+cargar();
+setInterval(() => cargar().catch(() => {}), 4000);
+</script>
+</body>
+</html>

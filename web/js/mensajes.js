@@ -1,0 +1,219 @@
+// Mensajes al cliente (WhatsApp y correo). Módulo puro: se prueba con Node.
+
+export const ESTADOS = {
+  recibido: 'Recibido',
+  diagnostico: 'En diagnóstico',
+  esperando_repuesto: 'Esperando repuesto',
+  en_reparacion: 'En reparación',
+  demorado: 'Demorado',
+  listo: 'Listo para recoger',
+  entregado: 'Entregado',
+  no_reparable: 'No reparable',
+};
+export const ESTADOS_ABIERTOS = ['recibido', 'diagnostico', 'esperando_repuesto', 'en_reparacion', 'demorado'];
+
+export const PLANTILLAS = {
+  recibido: 'Equipo recibido',
+  actualizacion: 'Novedad / actualización',
+  demora: 'Va a tardar más',
+  listo: 'Listo para recoger',
+  entregado: 'Entregado',
+  no_reparable: 'No reparable',
+};
+
+const DIA = 86400000;
+
+export function pesos(n) {
+  const v = Math.round(Number(n) || 0);
+  const s = Math.abs(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${v < 0 ? '-' : ''}$${s}`;
+}
+
+export function fecha(ms, conHora = true) {
+  if (!ms) return 'por confirmar';
+  const d = new Date(ms);
+  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  let s = `${dias[d.getDay()]} ${d.getDate()} de ${meses[d.getMonth()]}`;
+  if (conHora) {
+    const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0');
+    s += `, ${(h % 12) || 12}:${m} ${h < 12 ? 'a. m.' : 'p. m.'}`;
+  }
+  return s;
+}
+
+/** Teléfono a formato internacional sin "+" (Colombia por defecto). */
+export function telefonoInternacional(tel, pais = '57') {
+  let d = String(tel || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (String(tel).trim().startsWith('+')) return d;
+  if (d.startsWith('00')) return d.slice(2);
+  if (d.length === 10 && d.startsWith('3')) return pais + d;      // celular colombiano
+  if (d.length === 7 || d.length === 10) return pais + d;         // fijo
+  return d;
+}
+
+export const saldo = (o) => Math.max(0, (Number(o.monto) || 0) - (Number(o.abono) || 0));
+
+function equipoTexto(e = {}) {
+  return [e.marca, e.modelo, e.color].filter(Boolean).join(' ') || 'Equipo';
+}
+
+function garantiaDias(o, taller) {
+  return Number(o.garantia_dias ?? taller.garantia_dias ?? 0) || 0;
+}
+
+function bloqueTaller(taller) {
+  const l = [`*${taller.nombre || 'Taller'}*`];
+  if (taller.direccion) l.push(`📍 ${taller.direccion}`);
+  const tels = [taller.telefono, taller.whatsapp].filter(Boolean);
+  if (tels.length) l.push(`📞 ${[...new Set(tels)].join(' · ')}`);
+  if (taller.horario) l.push(`🕘 ${taller.horario}`);
+  return l.join('\n');
+}
+
+function ficha(o, taller, { conFalla = true } = {}) {
+  const l = [];
+  l.push(`*Orden:* ${o.numero || ''}`);
+  l.push(`*Cliente:* ${o.cliente?.nombre || ''}${o.cliente?.whatsapp ? ' · ' + o.cliente.whatsapp : ''}`);
+  l.push(`*Equipo:* ${equipoTexto(o.equipo)}${o.equipo?.imei ? ` (IMEI/serie ${o.equipo.imei})` : ''}`);
+  if (conFalla && o.falla) l.push(`*Falla reportada:* ${o.falla}`);
+  if (o.diagnostico) l.push(`*Diagnóstico:* ${o.diagnostico}`);
+  l.push(`*Estado:* ${ESTADOS[o.estado] || o.estado}${o.estado === 'demorado' && o.motivo_demora ? ` (${o.motivo_demora})` : ''}`);
+  if (!['entregado', 'no_reparable'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
+  const monto = Number(o.monto) || 0;
+  if (monto > 0) {
+    l.push(`*Valor:* ${pesos(monto)} · *Abono:* ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}`);
+  } else {
+    l.push('*Valor:* por definir tras el diagnóstico');
+  }
+  return l.join('\n');
+}
+
+function bloqueGarantia(o, taller, desde) {
+  const dias = garantiaDias(o, taller);
+  if (!dias) return '';
+  let t = `🛡️ *Garantía:* ${dias} días sobre la reparación realizada`;
+  if (desde) t += `, hasta el ${fecha(desde + dias * DIA, false)}`;
+  t += '.';
+  if (taller.garantia_condiciones) t += `\n${taller.garantia_condiciones}`;
+  return t;
+}
+
+/** Texto completo para una orden según la plantilla. `extra.texto` sirve para actualizaciones. */
+export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
+  const nombre = (o.cliente?.nombre || '').split(' ')[0] || '';
+  const p = [];
+  switch (plantilla) {
+    case 'recibido':
+      p.push(`Hola ${nombre}, te saluda ${taller.nombre || 'el taller'}. Recibimos tu equipo y ya quedó registrado. 📱`);
+      break;
+    case 'actualizacion':
+      p.push(`Hola ${nombre}, te contamos cómo va tu equipo:`);
+      if (extra.texto) p.push(`📝 ${extra.texto}`);
+      break;
+    case 'demora':
+      p.push(`Hola ${nombre}, queremos avisarte que tu equipo va a tardar un poco más de lo previsto. Te pedimos disculpas.`);
+      if (o.motivo_demora) p.push(`*Motivo:* ${o.motivo_demora}`);
+      break;
+    case 'listo':
+      p.push(`¡Hola ${nombre}! ✅ Tu equipo está listo. Puedes recogerlo cuando quieras en nuestro horario.`);
+      break;
+    case 'entregado':
+      p.push(`Hola ${nombre}, gracias por confiar en ${taller.nombre || 'nosotros'}. Te entregamos tu equipo. 🙌`);
+      break;
+    case 'no_reparable':
+      p.push(`Hola ${nombre}, revisamos tu equipo y lamentablemente no es posible repararlo.`);
+      if (o.diagnostico) p.push('Te dejamos el diagnóstico abajo. Puedes recogerlo cuando quieras.');
+      break;
+    default:
+      p.push(`Hola ${nombre},`);
+  }
+  p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado' }));
+  const g = bloqueGarantia(o, taller, plantilla === 'entregado' ? (o.entregado_en || Date.now()) : null);
+  if (g && plantilla !== 'no_reparable') p.push(g);
+  if (plantilla === 'listo' && taller.dias_abandono) {
+    p.push(`Recuerda recogerlo en los próximos ${taller.dias_abandono} días. Trae este comprobante.`);
+  }
+  if (plantilla === 'recibido') p.push('Guarda este mensaje como comprobante de tu orden.');
+  p.push(bloqueTaller(taller));
+  return p.filter(Boolean).join('\n\n');
+}
+
+/** Mensaje para un celular vendido. */
+export function mensajeVenta(v, taller = {}) {
+  const nombre = (v.comprador?.nombre || '').split(' ')[0] || '';
+  const dias = Number(v.garantia_dias) || 0;
+  const desde = v.fecha || Date.now();
+  const l = [
+    `Hola ${nombre}, gracias por tu compra en ${taller.nombre || 'nuestro taller'}. 🎉`,
+    [
+      `*Venta:* ${v.numero || ''}`,
+      `*Comprador:* ${v.comprador?.nombre || ''}${v.comprador?.documento ? ' · Doc. ' + v.comprador.documento : ''}`,
+      `*Equipo:* ${[v.marca, v.modelo, v.color, v.capacidad].filter(Boolean).join(' ')}`,
+      v.imei ? `*IMEI:* ${v.imei}` : '',
+      v.estado_equipo ? `*Estado:* ${v.estado_equipo}` : '',
+      `*Precio:* ${pesos(v.precio)}`,
+      `*Fecha:* ${fecha(desde, false)}`,
+    ].filter(Boolean).join('\n'),
+    dias ? `🛡️ *Garantía:* ${dias} días, hasta el ${fecha(desde + dias * DIA, false)}.${v.garantia_condiciones ? '\n' + v.garantia_condiciones : ''}` : 'Equipo vendido sin garantía.',
+    bloqueTaller(taller),
+  ];
+  return l.filter(Boolean).join('\n\n');
+}
+
+/** Quita el formato de WhatsApp (*negrita*) para el correo. */
+export function textoPlano(t) {
+  return t.replace(/\*([^*\n]+)\*/g, '$1');
+}
+
+export function asuntoOrden(plantilla, o, taller = {}) {
+  return `${taller.nombre || 'Taller'} · Orden ${o.numero || ''} · ${PLANTILLAS[plantilla] || ESTADOS[o.estado] || ''}`;
+}
+
+/**
+ * Enlaces de WhatsApp.
+ * variante: 'auto' (wa.me), 'personal' o 'business'. plataforma: 'android' | 'ios' | 'otro'.
+ * En Android se usa intent:// con el paquete de cada app (com.whatsapp o com.whatsapp.w4b) y
+ * wa.me como respaldo si esa app no está instalada.
+ * En iPhone no hay un esquema documentado para elegir WhatsApp Business: 'personal' usa
+ * whatsapp:// y 'business' usa wa.me (lo abre la app que iOS tenga asociada).
+ */
+export function enlaceWhatsApp(telefono, texto, variante = 'auto', plataforma = 'otro') {
+  const tel = telefonoInternacional(telefono);
+  const t = encodeURIComponent(texto);
+  const wa = `https://wa.me/${tel}?text=${t}`;
+  if (plataforma === 'android' && (variante === 'personal' || variante === 'business')) {
+    const paquete = variante === 'business' ? 'com.whatsapp.w4b' : 'com.whatsapp';
+    return `intent://send/?phone=${tel}&text=${t}#Intent;scheme=whatsapp;package=${paquete};` +
+      `S.browser_fallback_url=${encodeURIComponent(wa)};end`;
+  }
+  if (plataforma === 'ios' && variante === 'personal') {
+    return `whatsapp://send?phone=${tel}&text=${t}`;
+  }
+  return wa;
+}
+
+export function enlaceCorreo(correo, asunto, texto) {
+  const cuerpo = textoPlano(texto).replace(/\r?\n/g, '\r\n');
+  return `mailto:${encodeURIComponent(correo || '').replace(/%40/g, '@')}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+}
+
+export function plataforma(ua = globalThis.navigator?.userAgent || '') {
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && globalThis.navigator?.maxTouchPoints > 1)) return 'ios';
+  return 'otro';
+}
+
+/** Órdenes que necesitan aviso: atrasadas (pasó la fecha estimada) y listas sin recoger. */
+export function avisos(ordenes, ahora = Date.now(), diasAbandono = 30) {
+  const atrasadas = [], sinRecoger = [], demoradas = [];
+  for (const o of ordenes) {
+    if (o.borrado) continue;
+    if (ESTADOS_ABIERTOS.includes(o.estado) && o.fecha_estimada && o.fecha_estimada < ahora) atrasadas.push(o);
+    else if (o.estado === 'demorado') demoradas.push(o);
+    if (o.estado === 'listo' && o.listo_en && ahora - o.listo_en > (Number(diasAbandono) || 30) * DIA) sinRecoger.push(o);
+  }
+  atrasadas.sort((a, b) => a.fecha_estimada - b.fecha_estimada);
+  return { atrasadas, sinRecoger, demoradas };
+}

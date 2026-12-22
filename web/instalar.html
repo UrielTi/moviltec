@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Moviltec · Instalar certificado</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; background:#0b0b0c; color:#f5f5f4; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding: calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 24px); max-width:620px; margin:0 auto; }
+  h1 { font-size:1.35rem; } h2 { font-size:1.05rem; color:#ff9a3d; margin-top:26px; }
+  .btn { display:flex; align-items:center; justify-content:center; min-height:54px; border-radius:14px; background:#ff7a00; color:#111; font-weight:800; text-decoration:none; margin:14px 0; }
+  .btn.sec { background:#1c1c1f; color:#f5f5f4; border:1px solid #2a2a2e; }
+  ol { padding-left:20px; } li { margin:6px 0; } .sec { color:#a1a1aa; font-size:.9rem; }
+  .caja { background:#141416; border:1px solid #2a2a2e; border-radius:14px; padding:14px; margin:12px 0; }
+</style>
+</head>
+<body>
+  <h1>Instala el certificado del taller</h1>
+  <p class="sec">Se hace una sola vez en cada celular. Sirve para que Moviltec funcione sin conexión, use la cámara y guarde las claves cifradas. El certificado solo vale para direcciones de la red local: no sirve para ningún sitio de internet.</p>
+  <a class="btn" href="/ca.crt" download="moviltec-ca.crt">Descargar certificado</a>
+
+  <h2>Android (Samsung A52 y otros)</h2>
+  <div class="caja"><ol>
+    <li>Toca <b>Descargar certificado</b>.</li>
+    <li>Abre <b>Ajustes → Seguridad y privacidad → Más ajustes de seguridad → Instalar desde almacenamiento → Certificado de CA</b>. (En otras marcas: Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA.)</li>
+    <li>Toca <b>Instalar de todas formas</b>, confirma con tu PIN o huella y elige <b>moviltec-ca.crt</b> en Descargas.</li>
+    <li>Vuelve al PC y escanea el QR de emparejar. Usa Chrome o Samsung Internet.</li>
+  </ol></div>
+
+  <h2>iPhone</h2>
+  <div class="caja"><ol>
+    <li>Abre esta página en <b>Safari</b> y toca <b>Descargar certificado</b> → <b>Permitir</b>.</li>
+    <li>Ve a <b>Ajustes → Perfil descargado → Instalar</b> (pide el código del iPhone).</li>
+    <li>Luego <b>Ajustes → General → Información → Ajustes de confianza de certificados</b> y activa <b>Moviltec CA local</b>.</li>
+    <li>Escanea el QR de emparejar del PC, toca <b>Compartir → Agregar a inicio</b> y abre Moviltec desde el ícono. Escribe el código de 6 dígitos.</li>
+  </ol></div>
+
+  <p class="sec">Si el celular ya tiene el certificado, puedes seguir directo al QR de emparejar.</p>
+</body>
+</html>

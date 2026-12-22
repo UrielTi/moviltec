@@ -1,0 +1,346 @@
+"""Servidor de Moviltec para el PC del taller.
+
+- HTTP  (puerto 8780): panel del PC en http://127.0.0.1:8780/admin, la app para usar en el PC
+  y la página /instalar para bajar el certificado a los celulares.
+- HTTPS (puerto 8781): la app para los celulares (PWA sin conexión) y la API de sincronización.
+
+Uso:  python servidor/moviltec.py [--sin-navegador] [--datos CARPETA]
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import mimetypes
+import socket
+import ssl
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import certs  # noqa: E402
+from datos import Base, ErrorDatos  # noqa: E402
+
+RAIZ = Path(__file__).resolve().parent.parent
+WEB = RAIZ / "web"
+PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
+MAX_CUERPO = 12 * 1024 * 1024
+VERSION = "1.0.0"
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+
+def ips_locales() -> list[str]:
+    ips: set[str] = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))  # no envía nada; solo elige la interfaz de salida
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    privadas = [ip for ip in ips if ipaddress.ip_address(ip).is_private and not ip.startswith("127.")]
+    return sorted(privadas, key=lambda ip: (not ip.startswith("192.168."), ip))
+
+
+class Estado:
+    """Estado compartido del servidor (se crea uno por proceso o por prueba)."""
+
+    def __init__(self, carpeta_datos: Path):
+        self.datos = carpeta_datos
+        self.datos.mkdir(parents=True, exist_ok=True)
+        self.base = Base(self.datos / "moviltec.db")
+        self.fotos = self.datos / "fotos"
+        self.certs = self.datos / "certs"
+        self.https = False
+        self.puerto_http = PUERTO_HTTP
+        self.puerto_https = PUERTO_HTTPS
+        self.codigo: str | None = None
+        self.codigo_hora = 0.0
+
+    def codigo_vigente(self) -> str:
+        if not self.codigo or time.time() - self.codigo_hora > 10 * 60:
+            self.codigo = self.base.nuevo_codigo()
+            self.codigo_hora = time.time()
+        return self.codigo
+
+
+def crear_manejador(est: Estado):
+    class Manejador(BaseHTTPRequestHandler):
+        server_version = "Moviltec/" + VERSION
+        protocol_version = "HTTP/1.1"
+        timeout = 30  # un celular que se va de la red no deja hilos colgados
+
+        def log_message(self, fmt, *args):  # silencio salvo errores
+            pass
+
+        # ---------- utilidades ----------
+        def _es_local(self) -> bool:
+            return self.client_address[0] in ("127.0.0.1", "::1")
+
+        def _cabeceras_comunes(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _json(self, codigo: int, obj) -> None:
+            cuerpo = json.dumps(obj, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("Cache-Control", "no-store")
+            self._cabeceras_comunes()
+            self.end_headers()
+            self.wfile.write(cuerpo)
+
+        def _bytes(self, codigo: int, tipo: str, cuerpo: bytes, cache: str = "no-cache", extra=None) -> None:
+            self.send_response(codigo)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("Cache-Control", cache)
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self._cabeceras_comunes()
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(cuerpo)
+
+        def _cuerpo(self) -> bytes:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_CUERPO:
+                raise ErrorDatos("archivo demasiado grande")
+            return self.rfile.read(n) if n else b""
+
+        def _cuerpo_json(self) -> dict:
+            try:
+                v = json.loads(self._cuerpo() or b"{}")
+            except json.JSONDecodeError:
+                raise ErrorDatos("JSON no válido")
+            if not isinstance(v, dict):
+                raise ErrorDatos("se esperaba un objeto JSON")
+            return v
+
+        def _dispositivo(self):
+            aut = self.headers.get("Authorization", "")
+            token = aut[7:] if aut.startswith("Bearer ") else None
+            return est.base.autenticar(token)
+
+        def _estatico(self, ruta: str) -> None:
+            if ruta in ("", "/"):
+                ruta = "/index.html"
+            archivo = (WEB / ruta.lstrip("/")).resolve()
+            if WEB.resolve() not in archivo.parents or not archivo.is_file():
+                return self._json(404, {"error": "No encontrado"})
+            tipo = mimetypes.guess_type(archivo.name)[0] or "application/octet-stream"
+            if tipo.startswith("text/") or tipo in ("application/manifest+json",):
+                tipo += "; charset=utf-8"
+            extra = {"Service-Worker-Allowed": "/"} if archivo.name == "sw.js" else None
+            self._bytes(200, tipo, archivo.read_bytes(), "no-cache", extra)
+
+        # ---------- rutas ----------
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            p = u.path
+            try:
+                if p == "/admin":
+                    if not self._es_local():
+                        return self._json(403, {"error": "El panel solo se abre en el PC del taller."})
+                    return self._estatico("/admin.html")
+                if p == "/api/admin/estado":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    return self._json(200, self._estado_admin())
+                if p == "/ca.crt":
+                    ca = est.certs / "moviltec-ca.crt"
+                    if not ca.exists():
+                        return self._json(404, {"error": "No hay certificado (falta openssl)."})
+                    return self._bytes(200, "application/x-x509-ca-cert", ca.read_bytes(), "no-cache",
+                                       {"Content-Disposition": 'attachment; filename="moviltec-ca.crt"'})
+                if p == "/instalar":
+                    return self._estatico("/instalar.html")
+                if p == "/api/ping":
+                    disp = self._dispositivo()
+                    return self._json(200 if disp else 401, {"ok": bool(disp), "hora_servidor": int(time.time() * 1000),
+                                                             "version": VERSION})
+                if p.startswith("/api/fotos/"):
+                    disp = self._dispositivo()
+                    if not disp:
+                        return self._json(401, {"error": "Dispositivo no emparejado"})
+                    r = est.base.archivo(est.fotos, p.rsplit("/", 1)[-1])
+                    if not r:
+                        return self._json(404, {"error": "Foto no encontrada en el PC"})
+                    return self._bytes(200, r[0], r[1], "private, max-age=31536000, immutable")
+                if p.startswith("/api/"):
+                    return self._json(404, {"error": "No encontrado"})
+                return self._estatico(p)
+            except (ConnectionError, ssl.SSLError):
+                pass
+
+        def do_POST(self):
+            p = urlparse(self.path).path
+            try:
+                if p == "/api/emparejar":
+                    d = self._cuerpo_json()
+                    return self._json(200, est.base.emparejar(d.get("codigo"), d.get("nombre", "")))
+                if p == "/api/emparejar-local":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    d = self._cuerpo_json()
+                    return self._json(200, est.base.emparejar(None, d.get("nombre") or "PC", local=True))
+                if p == "/api/admin/codigo":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    est.codigo = None
+                    return self._json(200, self._estado_admin())
+                if p.startswith("/api/admin/revocar/"):
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    est.base.revocar(p.rsplit("/", 1)[-1])
+                    return self._json(200, {"ok": True})
+                if p == "/api/sync":
+                    disp = self._dispositivo()
+                    if not disp:
+                        return self._json(401, {"error": "Dispositivo no emparejado o revocado"})
+                    d = self._cuerpo_json()
+                    r = est.base.sincronizar(disp, int(d.get("desde") or 0), d.get("cambios") or [],
+                                             self.client_address[0])
+                    return self._json(200, r)
+                return self._json(404, {"error": "No encontrado"})
+            except ErrorDatos as e:
+                return self._json(400, {"error": str(e)})
+            except (ConnectionError, ssl.SSLError):
+                pass
+
+        def do_PUT(self):
+            p = urlparse(self.path).path
+            try:
+                if p.startswith("/api/fotos/"):
+                    disp = self._dispositivo()
+                    if not disp:
+                        return self._json(401, {"error": "Dispositivo no emparejado"})
+                    mime = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+                    nuevo = est.base.guardar_archivo(est.fotos, p.rsplit("/", 1)[-1], mime, self._cuerpo())
+                    return self._json(201 if nuevo else 200, {"ok": True, "nuevo": nuevo})
+                return self._json(404, {"error": "No encontrado"})
+            except ErrorDatos as e:
+                return self._json(400, {"error": str(e)})
+            except (ConnectionError, ssl.SSLError):
+                pass
+
+        def _estado_admin(self) -> dict:
+            ips = ips_locales()
+            codigo = est.codigo_vigente()
+            esquema, puerto = ("https", est.puerto_https) if est.https else ("http", est.puerto_http)
+            urls = [f"{esquema}://{ip}:{puerto}/?emparejar={codigo}" for ip in ips]
+            qr = ""
+            try:
+                import segno
+                if urls:
+                    qr = segno.make(urls[0], error="m").svg_data_uri(scale=6, dark="#000", light="#fff", border=2)
+                qr_ca = segno.make(f"http://{ips[0]}:{est.puerto_http}/instalar", error="m").svg_data_uri(
+                    scale=4, dark="#000", light="#fff", border=2) if ips else ""
+            except ImportError:
+                qr_ca = ""
+            return {
+                "version": VERSION, "ips": ips, "https": est.https,
+                "puertos": {"http": est.puerto_http, "https": est.puerto_https},
+                "codigo": codigo, "urls": urls, "qr_svg": qr, "qr_instalar_svg": qr_ca,
+                "url_instalar": f"http://{ips[0]}:{est.puerto_http}/instalar" if ips else "",
+                "dispositivos": est.base.dispositivos(), "registro": est.base.registro_sync(),
+                "totales": {t: est.base.contar(t) for t in ("ordenes", "ventas", "fotos", "eventos")},
+                "seq": est.base.seq_actual(),
+            }
+
+    return Manejador
+
+
+class ServidorHilos(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def handle_error(self, request, client_address):
+        # clientes que cortan, HTTP plano en el puerto HTTPS, certificado aún no confiado, etc.
+        if not isinstance(sys.exc_info()[1], (ConnectionError, ssl.SSLError, TimeoutError, OSError)):
+            super().handle_error(request, client_address)
+
+
+def _escuchar(manejador, puerto: int, max_intentos: int = 20) -> ServidorHilos:
+    for i in range(max_intentos):
+        try:
+            return ServidorHilos(("0.0.0.0", puerto + i * 2), manejador)
+        except OSError:
+            continue
+    raise OSError(f"No hay puertos libres desde {puerto}")
+
+
+def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: int = PUERTO_HTTPS,
+            usar_https: bool = True) -> tuple[Estado, list[ServidorHilos]]:
+    est = Estado(carpeta_datos)
+    manejador = crear_manejador(est)
+    srv_http = _escuchar(manejador, puerto_http)
+    est.puerto_http = srv_http.server_address[1]
+    servidores = [srv_http]
+    if usar_https:
+        par = None
+        try:
+            par = certs.asegurar(est.certs, ips_locales())
+        except Exception as e:  # noqa: BLE001
+            print("Aviso: no se pudo crear el certificado HTTPS:", e)
+        if par:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(str(par[0]), str(par[1]))
+            srv_https = _escuchar(manejador, puerto_https)
+            srv_https.socket = ctx.wrap_socket(srv_https.socket, server_side=True, do_handshake_on_connect=False)
+            est.puerto_https = srv_https.server_address[1]
+            est.https = True
+            servidores.append(srv_https)
+    for s in servidores:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    return est, servidores
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Servidor de Moviltec")
+    ap.add_argument("--datos", default=str(RAIZ / "datos"))
+    ap.add_argument("--sin-navegador", action="store_true")
+    ap.add_argument("--sin-https", action="store_true")
+    a = ap.parse_args()
+    est, _ = iniciar(Path(a.datos), usar_https=not a.sin_https)
+    ips = ips_locales()
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    print(f"Moviltec {VERSION} funcionando")
+    print(f"  Panel del PC:    http://127.0.0.1:{est.puerto_http}/admin")
+    print(f"  App en este PC:  http://127.0.0.1:{est.puerto_http}/")
+    for ip in ips:
+        if est.https:
+            print(f"  Celulares:       https://{ip}:{est.puerto_https}/")
+        print(f"  Certificado:     http://{ip}:{est.puerto_http}/instalar")
+    if not est.https:
+        print("  Aviso: sin HTTPS. Los celulares no podrán trabajar sin conexión. Instala Git para Windows (trae openssl).")
+    print("Cierra esta ventana o presiona Ctrl+C para detenerlo.")
+    if not a.sin_navegador:
+        webbrowser.open(f"http://127.0.0.1:{est.puerto_http}/admin")
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

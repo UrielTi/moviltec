@@ -1,0 +1,223 @@
+// Núcleo: dispositivo, guardado local y sincronización con el PC.
+import * as db from './db.js';
+import { TABLAS, aCambio, aLocal, decidirEntrante, puedeLimpiar, nuevoId, horaCorregida, calcularDesfase } from './sync-core.js';
+
+export const TALLER_DEFECTO = {
+  id: 'taller', nombre: 'Moviltec', telefono: '', whatsapp: '', direccion: '', correo: '', horario: '',
+  garantia_dias: 30,
+  garantia_condiciones: 'La garantía cubre solo la pieza cambiada y la mano de obra realizada. No cubre golpes, humedad, pantallas rotas después de la entrega, equipos abiertos por terceros ni sellos rotos.',
+  condiciones_ingreso: 'Autorizo la revisión del equipo. El taller no responde por la información guardada (haz copia de seguridad) ni por fallas ocultas que aparezcan al abrirlo. Los equipos mojados o que no encienden se reciben sin garantía sobre fallas adicionales. Pasados los días indicados sin recoger el equipo, el taller puede cobrar bodegaje. Autorizo el tratamiento de mis datos personales para gestionar esta orden (Ley 1581 de 2012).',
+  dias_abandono: 30, dias_recordatorio: 3, prefijo: '',
+};
+
+const oyentes = new Set();
+export const estado = {
+  dispositivo: null, token: null, servidor: '', desfase: 0,
+  enLinea: false, sincronizando: false, ultimaSync: 0, pendientes: 0, error: '',
+};
+export function escuchar(fn) { oyentes.add(fn); return () => oyentes.delete(fn); }
+function avisar(evento) { for (const f of oyentes) try { f(evento); } catch (e) { console.error(e); } }
+
+export async function cargar() {
+  const d = await db.meta('dispositivo');
+  if (d) {
+    estado.dispositivo = d.dispositivo;
+    estado.token = d.token;
+    estado.servidor = d.servidor || location.origin;
+  }
+  estado.desfase = await db.meta('desfase', 0);
+  estado.ultimaSync = await db.meta('ultimaSync', 0);
+  await contarPendientes();
+}
+
+export const ahora = () => horaCorregida(estado.desfase);
+export const id = () => nuevoId(estado.dispositivo?.letra || 'X');
+
+/** Guarda en el celular y marca para subir al PC. */
+export async function guardar(tabla, obj) {
+  const reg = { ...obj, id: obj.id || id(), actualizado: Math.max(ahora(), (obj.actualizado || 0) + 1), por: estado.dispositivo?.id || 'local', borrado: obj.borrado ? 1 : 0, _sucio: 1 };
+  delete reg._rechazo;
+  await db.poner(tabla, reg);
+  estado.pendientes++;
+  avisar({ tipo: 'datos', tabla });
+  programarSync(1500);
+  return reg;
+}
+
+export async function borrar(tabla, obj) {
+  return guardar(tabla, { ...obj, borrado: 1 });
+}
+
+export async function lista(tabla) {
+  return (await db.todos(tabla)).filter((r) => !r.borrado);
+}
+
+export async function config() {
+  return { ...TALLER_DEFECTO, ...((await db.obtener('config', 'taller')) || {}) };
+}
+
+/** Siguiente número de orden o venta de este dispositivo (A-0001, A-0002...). */
+export async function siguienteNumero(tipo) {
+  const k = 'contador_' + tipo;
+  const n = (await db.meta(k, 0)) + 1;
+  await db.ponerMeta(k, n);
+  return n;
+}
+
+async function contarPendientes() {
+  let n = 0;
+  for (const t of TABLAS) n += (await db.todos(t)).filter((r) => r._sucio).length;
+  n += (await db.todos('archivos')).filter((a) => !a.subido).length;
+  estado.pendientes = n;
+  return n;
+}
+
+// ---------- red ----------
+async function pedir(ruta, opciones = {}, espera = 10000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), espera);
+  try {
+    const r = await fetch(estado.servidor + ruta, {
+      ...opciones, signal: ctrl.signal, cache: 'no-store',
+      headers: { ...(opciones.headers || {}), ...(estado.token ? { Authorization: 'Bearer ' + estado.token } : {}) },
+    });
+    return r;
+  } finally { clearTimeout(t); }
+}
+
+export async function emparejar(codigo, nombre, local = false) {
+  const r = await fetch(local ? '/api/emparejar-local' : '/api/emparejar', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ codigo, nombre }),
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'No se pudo emparejar');
+  const guardado = { ...d, servidor: location.origin };
+  await db.ponerMeta('dispositivo', guardado);
+  await db.ponerMeta('desde', 0);
+  estado.dispositivo = d.dispositivo;
+  estado.token = d.token;
+  estado.servidor = location.origin;
+  avisar({ tipo: 'emparejado' });
+  sincronizar();
+  return d.dispositivo;
+}
+
+export async function olvidarEmparejamiento() {
+  await db.ponerMeta('dispositivo', null);
+  estado.dispositivo = null; estado.token = null;
+  avisar({ tipo: 'emparejado' });
+}
+
+let temporizador = null;
+export function programarSync(ms = 0) {
+  clearTimeout(temporizador);
+  temporizador = setTimeout(() => sincronizar(), ms);
+}
+
+async function subirArchivos() {
+  const pendientes = (await db.todos('archivos')).filter((a) => !a.subido && a.blob);
+  for (const a of pendientes) {
+    const r = await pedir('/api/fotos/' + a.id, { method: 'PUT', headers: { 'Content-Type': a.mime || a.blob.type }, body: a.blob }, 60000);
+    if (r.ok) await db.poner('archivos', { ...a, subido: 1 });
+    else if (r.status === 401) throw new Error('no-autorizado');
+  }
+}
+
+/** Sube lo pendiente y baja lo nuevo del PC, en las dos direcciones, hasta quedar al día. */
+export async function sincronizar() {
+  if (!estado.token || estado.sincronizando) return;
+  estado.sincronizando = true; estado.error = '';
+  avisar({ tipo: 'sync' });
+  let subidos = 0, bajados = 0;
+  try {
+    await subirArchivos();
+    for (let vuelta = 0; vuelta < 50; vuelta++) {
+      const desde = await db.meta('desde', 0);
+      const enviados = [];
+      for (const t of TABLAS) {
+        for (const r of await db.todos(t)) if (r._sucio && enviados.length < 300) enviados.push(aCambio(t, r));
+      }
+      const antes = Date.now();
+      const r = await pedir('/api/sync', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ desde, cambios: enviados }),
+      }, 30000);
+      if (r.status === 401) throw new Error('no-autorizado');
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Error del PC');
+      const d = await r.json();
+      estado.desfase = calcularDesfase(antes, Date.now(), d.hora_servidor);
+      await db.ponerMeta('desfase', estado.desfase);
+
+      const rechazos = new Map(d.rechazados.map((x) => [x.tabla + '/' + x.id, x.motivo]));
+      for (const c of enviados) {
+        const actual = await db.obtener(c.tabla, c.id);
+        if (!puedeLimpiar(actual, c)) continue;
+        const motivo = rechazos.get(c.tabla + '/' + c.id);
+        await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : {}) });
+      }
+      subidos += enviados.length - rechazos.size;
+      const porTabla = {};
+      for (const c of d.cambios) (porTabla[c.tabla] ||= []).push(c);
+      for (const [t, cambios] of Object.entries(porTabla)) {
+        const aplicar = [];
+        for (const c of cambios) {
+          const local = await db.obtener(t, c.id);
+          if (decidirEntrante(local, c) === 'aplicar') {
+            if (!local || local.actualizado !== c.actualizado || local.por !== c.por) bajados++;
+            aplicar.push(aLocal(c));
+          }
+        }
+        if (aplicar.length) await db.ponerVarios(t, aplicar);
+      }
+      await db.ponerMeta('desde', d.hasta);
+      const quedan = await contarPendientes();
+      if (!d.mas && (quedan === 0 || enviados.length === 0 || vuelta > 3)) break;
+    }
+    estado.enLinea = true;
+    estado.ultimaSync = Date.now();
+    await db.ponerMeta('ultimaSync', estado.ultimaSync);
+  } catch (e) {
+    estado.enLinea = false;
+    estado.error = e.message === 'no-autorizado' ? 'Este celular fue desconectado del PC. Empareja de nuevo.'
+      : (e.name === 'AbortError' || e instanceof TypeError) ? 'Sin conexión con el PC' : e.message;
+  } finally {
+    estado.sincronizando = false;
+    await contarPendientes();
+    avisar({ tipo: 'sync', subidos, bajados });
+    if (bajados) avisar({ tipo: 'datos' });
+  }
+}
+
+/** Guarda una imagen (foto o firma) localmente; se sube sola al PC en la próxima sincronización. */
+export async function guardarImagen(blob, ref, tipo = 'foto', nota = '') {
+  const fid = id();
+  await db.poner('archivos', { id: fid, blob, mime: blob.type || 'image/jpeg', subido: 0 });
+  const meta = await guardar('fotos', { id: fid, ref_tabla: ref.tabla, ref_id: ref.id, tipo, nota, fecha: ahora() });
+  return meta;
+}
+
+/** Imagen local, o se baja del PC si otro celular la tomó. */
+export async function imagen(fid) {
+  const a = await db.obtener('archivos', fid);
+  if (a?.blob) return a.blob;
+  if (!estado.token) return null;
+  try {
+    const r = await pedir('/api/fotos/' + fid, {}, 20000);
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    await db.poner('archivos', { id: fid, blob, mime: blob.type, subido: 1 });
+    return blob;
+  } catch { return null; }
+}
+
+export async function fotosDe(refId) {
+  return (await lista('fotos')).filter((f) => f.ref_id === refId).sort((a, b) => a.fecha - b.fecha);
+}
+
+export function iniciarSyncAutomatica() {
+  addEventListener('online', () => programarSync(500));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) programarSync(300); });
+  setInterval(() => { if (!document.hidden) sincronizar(); }, 20000);
+  programarSync(300);
+}

@@ -1,0 +1,350 @@
+// Moviltec: app principal (rutas, inicio, avisos, ajustes, emparejamiento).
+import * as N from './nucleo.js';
+import * as db from './db.js';
+import * as C from './cripto.js';
+import { $, $$, esc, toast, hoja, confirmar, tiempoRelativo, icono, numero } from './ui.js';
+import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos } from './mensajes.js';
+import { vistaIngreso, vistaOrden, abrirMensajeria } from './ordenes.js';
+import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
+
+const vista = () => $('#vista');
+
+// ---------- PIN de seguridad (cifra claves y patrones) ----------
+let claveCache = null; // { sal, clave, hora }
+export async function clavePIN(sal, { crearSiFalta = false } = {}) {
+  if (!C.disponible()) throw new Error('Este navegador no permite cifrar. Abre la app por HTTPS.');
+  const cfg = await N.config();
+  if (!cfg.pin_sal) {
+    if (!crearSiFalta) throw new Error('Primero crea el PIN de seguridad en Ajustes.');
+    if (!(await crearPIN())) throw new Error('Se necesita el PIN de seguridad para guardar la clave.');
+    return clavePIN(sal, { crearSiFalta: false });
+  }
+  const salUsar = sal || (await N.config()).pin_sal;
+  if (claveCache && claveCache.sal === salUsar && Date.now() - claveCache.hora < 10 * 60000) return claveCache;
+  const pin = await pedirPIN('PIN de seguridad del taller');
+  if (pin == null) throw new Error('cancelado');
+  const clave = await C.derivar(pin, salUsar);
+  if (salUsar === cfg.pin_sal && !(await C.verificar(clave, cfg.pin_verificador))) throw new Error('PIN incorrecto');
+  claveCache = { sal: salUsar, clave, hora: Date.now() };
+  return claveCache;
+}
+
+function pedirPIN(titulo, texto = '') {
+  return new Promise((ok) => {
+    let listo = false;
+    const { el, cerrar } = hoja(`<h3>${icono('candado')} ${esc(titulo)}</h3>${texto ? `<p class="sec">${esc(texto)}</p>` : ''}
+      <form class="pila"><input class="campo pin" type="password" inputmode="numeric" autocomplete="off" placeholder="••••••" minlength="4" required>
+      <button class="btn">Continuar</button></form>`, { alCerrar: () => { if (!listo) ok(null); } });
+    const inp = el.querySelector('input');
+    setTimeout(() => inp.focus(), 250);
+    el.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); listo = true; ok(inp.value); cerrar(); });
+  });
+}
+
+export async function crearPIN() {
+  const a = await pedirPIN('Crea el PIN de seguridad', 'Con este PIN se cifran las contraseñas y patrones de los equipos. Usa mínimo 6 dígitos y compártelo solo con tus técnicos.');
+  if (!a) return false;
+  if (a.length < 4) { toast('El PIN debe tener al menos 4 dígitos', 'error'); return false; }
+  const b = await pedirPIN('Repite el PIN');
+  if (a !== b) { toast('Los PIN no coinciden', 'error'); return false; }
+  const sal = C.nuevaSal();
+  const clave = await C.derivar(a, sal);
+  const cfg = await N.config();
+  await N.guardar('config', { ...cfg, pin_sal: sal, pin_verificador: await C.crearVerificador(clave) });
+  claveCache = { sal, clave, hora: Date.now() };
+  toast('PIN de seguridad creado', 'ok');
+  return true;
+}
+
+// ---------- barra de estado de sincronización ----------
+function pintarSync() {
+  const el = $('#sync');
+  if (!el) return;
+  const e = N.estado;
+  let clase = 'ok', texto = 'Al día';
+  if (!e.dispositivo) { clase = 'off'; texto = 'Sin emparejar'; }
+  else if (e.sincronizando) { clase = 'gira'; texto = 'Sincronizando…'; }
+  else if (!e.enLinea) { clase = 'off'; texto = e.pendientes ? `Sin PC · ${e.pendientes} por subir` : 'Sin conexión con el PC'; }
+  else if (e.pendientes) { clase = 'pend'; texto = `${e.pendientes} por subir`; }
+  el.className = 'sync ' + clase;
+  el.innerHTML = `${icono('sync')}<span>${esc(texto)}</span>`;
+  el.title = e.error || (e.ultimaSync ? 'Última sincronización ' + tiempoRelativo(e.ultimaSync) : '');
+}
+
+function marcarNav(ruta) {
+  $$('.nav a').forEach((a) => a.classList.toggle('activo', ruta.startsWith(a.dataset.r)));
+}
+
+export function titulo(t, atras = false) {
+  $('#titulo').textContent = t;
+  $('#atras').hidden = !atras;
+}
+
+// ---------- rutas ----------
+async function router() {
+  const [h, qs] = (location.hash.slice(1) || '/').split('?');
+  const partes = h.split('/').filter(Boolean);
+  const q = new URLSearchParams(qs || '');
+  window.scrollTo(0, 0);
+  $$('.hoja-fondo').forEach((h) => h.remove()); // una hoja abierta no sigue en la pantalla nueva
+  const limpia = vista().cloneNode(false); // quita los eventos de la vista anterior
+  vista().replaceWith(limpia);
+  if (!N.estado.dispositivo) { marcarNav('/x'); return vistaEmparejar(); }
+  document.body.classList.remove('sin-nav');
+  marcarNav('/' + (partes[0] || ''));
+  try {
+    if (!partes.length) return await vistaInicio();
+    if (partes[0] === 'avisos') return await vistaAvisos();
+    if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null);
+    if (partes[0] === 'orden' && partes[2] === 'editar') return await vistaIngreso(vista(), partes[1]);
+    if (partes[0] === 'orden') return await vistaOrden(vista(), partes[1], q);
+    if (partes[0] === 'ventas') return await vistaVentas(vista());
+    if (partes[0] === 'venta' && partes[1] === 'nueva') return await vistaVentaForm(vista(), null);
+    if (partes[0] === 'venta' && partes[2] === 'editar') return await vistaVentaForm(vista(), partes[1]);
+    if (partes[0] === 'venta') return await vistaVenta(vista(), partes[1]);
+    if (partes[0] === 'ajustes') return await vistaAjustes();
+    location.hash = '#/';
+  } catch (e) {
+    console.error(e);
+    vista().innerHTML = `<div class="vacio">Ocurrió un error: ${esc(e.message)}</div>`;
+  }
+}
+
+// ---------- inicio ----------
+let filtro = 'activos', busqueda = '';
+async function vistaInicio() {
+  titulo(((await N.config()).nombre) || 'Moviltec');
+  const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
+  const cfg = await N.config();
+  const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
+  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado)).length;
+  const listos = ordenes.filter((o) => o.estado === 'listo').length;
+  vista().innerHTML = `
+    <div class="stats">
+      <a href="#/" data-f="activos" class="stat">${enTaller}<small>En taller</small></a>
+      <a href="#/avisos" class="stat ${av.atrasadas.length ? 'alerta' : ''}">${av.atrasadas.length}<small>Atrasados</small></a>
+      <a href="#/" data-f="listos" class="stat">${listos}<small>Listos</small></a>
+    </div>
+    <label class="buscar">${icono('buscar')}<input id="q" type="search" placeholder="Buscar cliente, orden, IMEI, modelo" value="${esc(busqueda)}"></label>
+    <div class="chips" id="filtros">
+      ${[['activos', 'En taller'], ['listos', 'Listos'], ['entregados', 'Entregados'], ['todos', 'Todos']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
+    </div>
+    <div id="lista" class="lista"></div>`;
+  const pintar = () => {
+    const q = busqueda.trim().toLowerCase();
+    const atr = new Set(av.atrasadas.map((o) => o.id));
+    const fl = ordenes.filter((o) => {
+      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado)) return false;
+      if (filtro === 'listos' && o.estado !== 'listo') return false;
+      if (filtro === 'entregados' && !['entregado', 'no_reparable'].includes(o.estado)) return false;
+      if (!q) return true;
+      return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.equipo?.imei, o.equipo?.marca, o.equipo?.modelo]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+    });
+    $('#lista').innerHTML = fl.length ? fl.map((o) => tarjetaOrden(o, atr.has(o.id))).join('')
+      : `<div class="vacio">${ordenes.length ? 'No hay equipos con ese filtro.' : 'Aún no hay equipos.<br>Toca <b>+</b> para registrar el primer ingreso.'}</div>`;
+  };
+  pintar();
+  $('#q').addEventListener('input', (e) => { busqueda = e.target.value; pintar(); });
+  vista().addEventListener('click', (e) => {
+    const f = e.target.closest('[data-f]');
+    if (f) { e.preventDefault(); filtro = f.dataset.f; $$('#filtros .chip').forEach((c) => c.classList.toggle('on', c.dataset.f === filtro)); pintar(); }
+  });
+}
+
+export function tarjetaOrden(o, atrasada = false) {
+  const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo';
+  const fechaTxt = ['entregado', 'no_reparable'].includes(o.estado) ? (o.entregado_en ? 'Entregado ' + tiempoRelativo(o.entregado_en) : '')
+    : o.estado === 'listo' ? 'Listo ' + tiempoRelativo(o.listo_en)
+      : o.fecha_estimada ? (atrasada ? 'Atrasado · ' : 'Entrega ') + tiempoRelativo(o.fecha_estimada) : 'Sin fecha estimada';
+  return `<a class="tarjeta" href="#/orden/${esc(o.id)}">
+    <div class="t-fila"><span class="num">${esc(o.numero)}</span><span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span></div>
+    <div class="t-titulo">${esc(o.cliente?.nombre)}</div>
+    <div class="t-sub">${esc(eq)}${o.falla ? ' · ' + esc(o.falla.slice(0, 60)) : ''}</div>
+    <div class="t-fila t-pie"><span class="${atrasada ? 'rojo' : ''}">${icono('reloj')} ${esc(fechaTxt)}</span>${o.monto ? `<span>${pesos(o.monto)}</span>` : ''}</div>
+    ${o._sucio ? '<span class="punto-pend" title="Por subir al PC"></span>' : ''}${o._rechazo ? `<div class="rojo t-sub">El PC rechazó: ${esc(o._rechazo)}</div>` : ''}
+  </a>`;
+}
+
+// ---------- avisos ----------
+async function vistaAvisos() {
+  titulo('Avisos');
+  const cfg = await N.config();
+  const ordenes = await N.lista('ordenes');
+  const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
+  const seccion = (t, lista, plantilla, ayuda) => `<h2 class="seccion">${t} <span class="cuenta">${lista.length}</span></h2>
+    <p class="sec chico">${ayuda}</p>
+    ${lista.length ? lista.map((o) => `<div class="aviso">${tarjetaOrden(o, plantilla === 'demora')}<button class="btn chico" data-avisar="${esc(o.id)}" data-p="${plantilla}">${icono('wa')} Avisar al cliente</button></div>`).join('') : '<div class="vacio chico">Nada pendiente.</div>'}`;
+  vista().innerHTML =
+    seccion('Pasaron el tiempo estimado', av.atrasadas, 'demora', 'Avísale al cliente que va a tardar más y ponle una nueva fecha.') +
+    seccion('Demorados', av.demoradas, 'demora', 'Equipos marcados como demorados (con su motivo).') +
+    seccion(`Listos sin recoger (más de ${cfg.dias_recordatorio} días)`, av.sinRecoger, 'listo', `Recuérdale al cliente que lo recoja. Pasados ${cfg.dias_abandono} días aplica la política de equipos no recogidos.`);
+  vista().addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-avisar]');
+    if (!b) return;
+    const o = await db.obtener('ordenes', b.dataset.avisar);
+    if (b.dataset.p === 'demora' && o.estado !== 'demorado') {
+      location.hash = '#/orden/' + o.id + '?demorar=1';
+      return;
+    }
+    abrirMensajeria({ tipo: 'orden', registro: o, plantilla: b.dataset.p });
+  });
+}
+
+// ---------- ajustes ----------
+async function vistaAjustes() {
+  titulo('Ajustes');
+  const cfg = await N.config();
+  const e = N.estado;
+  const rechazados = [];
+  for (const t of ['ordenes', 'ventas', 'eventos', 'fotos']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
+  const campo = (k, t, tipo = 'text', extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" type="${tipo}" value="${esc(cfg[k] ?? '')}" ${extra}></label>`;
+  vista().innerHTML = `
+    <form id="f-taller" class="tarjeta-plana pila">
+      <h2>Datos del taller</h2>
+      <p class="sec chico">Salen en todos los mensajes a los clientes.</p>
+      ${campo('nombre', 'Nombre del taller')}
+      ${campo('telefono', 'Teléfono', 'tel', 'inputmode="tel"')}
+      ${campo('whatsapp', 'WhatsApp del taller', 'tel', 'inputmode="tel"')}
+      ${campo('direccion', 'Dirección')}
+      ${campo('correo', 'Correo', 'email')}
+      ${campo('horario', 'Horario', 'text', 'placeholder="Lun a sáb, 9 a. m. a 7 p. m."')}
+      <div class="dos">${campo('garantia_dias', 'Garantía (días)', 'number', 'inputmode="numeric" min="0"')}${campo('prefijo', 'Prefijo de orden', 'text', 'maxlength="4" placeholder="Opcional"')}</div>
+      <label class="lbl">Condiciones de garantía<textarea class="campo" name="garantia_condiciones" rows="4">${esc(cfg.garantia_condiciones)}</textarea></label>
+      <label class="lbl">Condiciones de ingreso (las acepta el cliente al firmar)<textarea class="campo" name="condiciones_ingreso" rows="5">${esc(cfg.condiciones_ingreso)}</textarea></label>
+      <div class="dos">${campo('dias_recordatorio', 'Recordar listos tras (días)', 'number', 'inputmode="numeric" min="1"')}${campo('dias_abandono', 'No recogido tras (días)', 'number', 'inputmode="numeric" min="1"')}</div>
+      <button class="btn">Guardar datos del taller</button>
+    </form>
+
+    <div class="tarjeta-plana pila">
+      <h2>${icono('candado')} PIN de seguridad</h2>
+      <p class="sec chico">Cifra las contraseñas, PIN y patrones de los equipos. Sin este PIN nadie puede verlos, ni siquiera copiando la base de datos.</p>
+      <button class="btn sec" id="b-pin">${cfg.pin_sal ? 'Cambiar PIN' : 'Crear PIN'}</button>
+    </div>
+
+    <div class="tarjeta-plana pila">
+      <h2>${icono('sync')} Sincronización con el PC</h2>
+      <dl class="datos">
+        <dt>Este dispositivo</dt><dd>${esc(e.dispositivo?.nombre)} (letra ${esc(e.dispositivo?.letra)})</dd>
+        <dt>PC</dt><dd>${esc(e.servidor)}</dd>
+        <dt>Última sincronización</dt><dd>${esc(tiempoRelativo(e.ultimaSync))}</dd>
+        <dt>Pendientes por subir</dt><dd>${e.pendientes}</dd>
+        ${e.error ? `<dt>Estado</dt><dd class="rojo">${esc(e.error)}</dd>` : ''}
+        ${rechazados.length ? `<dt>Rechazados por el PC</dt><dd class="rojo">${rechazados.length}: ${rechazados.map((r) => esc(r._rechazo)).join('; ')}</dd>` : ''}
+      </dl>
+      <button class="btn" id="b-sync">Sincronizar ahora</button>
+      <button class="btn sec" id="b-olvidar">Desemparejar este celular</button>
+    </div>
+    <p class="sec chico centro">Moviltec 1.0 · Los datos se guardan en este celular y en el PC del taller.</p>`;
+
+  $('#f-taller').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = Object.fromEntries(new FormData(ev.target));
+    for (const k of ['garantia_dias', 'dias_recordatorio', 'dias_abandono']) f[k] = numero(f[k]);
+    await N.guardar('config', { ...(await N.config()), ...f });
+    toast('Datos del taller guardados', 'ok');
+  });
+  $('#b-pin').addEventListener('click', async () => {
+    const c = await N.config();
+    if (!c.pin_sal) return crearPIN().then(() => vistaAjustes());
+    try { await cambiarPIN(); } catch (er) { if (er.message !== 'cancelado') toast(er.message, 'error'); }
+  });
+  $('#b-sync').addEventListener('click', async () => { await N.sincronizar(); toast(N.estado.error || 'Sincronizado', N.estado.error ? 'error' : 'ok'); vistaAjustes(); });
+  $('#b-olvidar').addEventListener('click', async () => {
+    if (e.pendientes && !(await confirmar(`Hay ${e.pendientes} cambios sin subir al PC. Si desemparejas, no se subirán hasta emparejar otra vez. ¿Seguir?`))) return;
+    if (await confirmar('¿Desemparejar este celular del PC?')) { await N.olvidarEmparejamiento(); router(); }
+  });
+}
+
+async function cambiarPIN() {
+  const vieja = await clavePIN(null);
+  const cfg = await N.config();
+  const a = await pedirPIN('Nuevo PIN', 'Las claves guardadas se vuelven a cifrar con el nuevo PIN.');
+  if (!a || a.length < 4) throw new Error('PIN no válido');
+  if (a !== (await pedirPIN('Repite el nuevo PIN'))) throw new Error('Los PIN no coinciden');
+  const sal = C.nuevaSal();
+  const nueva = await C.derivar(a, sal);
+  let n = 0;
+  for (const o of await N.lista('ordenes')) {
+    const ci = o.desbloqueo?.cifrado;
+    if (!ci) continue;
+    try {
+      const k = ci.sal && ci.sal !== vieja.sal ? null : vieja.clave;
+      if (!k) continue;
+      const txt = await C.descifrar(k, ci);
+      await N.guardar('ordenes', { ...o, desbloqueo: { ...o.desbloqueo, cifrado: { ...(await C.cifrar(nueva, txt)), sal } } });
+      n++;
+    } catch { /* clave con otro PIN: se deja igual */ }
+  }
+  await N.guardar('config', { ...cfg, pin_sal: sal, pin_verificador: await C.crearVerificador(nueva) });
+  claveCache = { sal, clave: nueva, hora: Date.now() };
+  toast(`PIN cambiado. ${n} claves cifradas de nuevo.`, 'ok');
+}
+
+// ---------- emparejar ----------
+function vistaEmparejar() {
+  document.body.classList.add('sin-nav');
+  titulo('Moviltec');
+  const params = new URLSearchParams(location.search);
+  const codigo = params.get('emparejar') || '';
+  const esPC = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+  const ios = /iphone|ipad/i.test(navigator.userAgent);
+  vista().innerHTML = `
+    <div class="bienvenida">
+      <div class="logo-grande">${logoSVG()}</div>
+      <h1>Empareja este ${esPC ? 'PC' : 'celular'}</h1>
+      <p class="sec">Moviltec guarda todo en este dispositivo y lo sincroniza con el PC del taller cuando estás en su Wi-Fi.</p>
+      ${!window.isSecureContext ? '<p class="alerta-caja">Esta página no está en modo seguro (HTTPS). Instala el certificado del taller y abre el enlace https del QR para poder trabajar sin conexión.</p>' : ''}
+      <form id="f-emp" class="pila">
+        ${esPC ? '' : `<label class="lbl">Código de 6 dígitos (está en el PC)<input class="campo grande" name="codigo" inputmode="numeric" pattern="\\d{6}" maxlength="6" value="${esc(codigo)}" required autocomplete="one-time-code"></label>`}
+        <label class="lbl">Nombre de este ${esPC ? 'equipo' : 'celular'}<input class="campo" name="nombre" placeholder="${esPC ? 'PC del mostrador' : 'Celular de Ana'}" maxlength="40"></label>
+        <button class="btn">Emparejar</button>
+      </form>
+      ${ios && !navigator.standalone ? '<p class="sec chico">En iPhone: toca <b>Compartir → Agregar a inicio</b>, abre Moviltec desde el ícono y escribe aquí el código. Así la app queda instalada y funciona sin conexión.</p>' : ''}
+    </div>`;
+  $('#f-emp').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = Object.fromEntries(new FormData(ev.target));
+    const b = ev.target.querySelector('button');
+    b.disabled = true; b.textContent = 'Emparejando…';
+    try {
+      const d = await N.emparejar(f.codigo, f.nombre, esPC);
+      history.replaceState(null, '', '/#/');
+      toast(`Listo: este dispositivo es la letra ${d.letra}`, 'ok');
+      router();
+    } catch (er) {
+      toast(er.message.includes('fetch') ? 'No se ve el PC. Revisa que estés en el Wi-Fi del taller.' : er.message, 'error');
+      b.disabled = false; b.textContent = 'Emparejar';
+    }
+  });
+}
+
+export function logoSVG() {
+  return '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="16" y="6" width="32" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M24 40l6-14 4 9 3-5 4 10" fill="none" stroke="#ff7a00" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="50" r="2.5" fill="currentColor"/></svg>';
+}
+
+// ---------- arranque ----------
+async function arrancar() {
+  await db.abrir();
+  await N.cargar();
+  db.pedirPersistencia();
+  N.escuchar((ev) => {
+    pintarSync();
+    if (ev.tipo === 'sync' && ev.bajados) {
+      toast(`${ev.bajados} cambios recibidos del PC`);
+      // refresca la pantalla con lo nuevo, salvo si se está llenando un formulario o hay una hoja abierta
+      const h = location.hash;
+      if (!/ingreso|editar|nueva|ajustes/.test(h) && !document.querySelector('.hoja-fondo')) router();
+    }
+  });
+  pintarSync();
+  addEventListener('hashchange', router);
+  $('#atras').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
+  $('#sync').addEventListener('click', () => N.sincronizar());
+  router();
+  N.iniciarSyncAutomatica();
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('SW', e));
+  }
+}
+arrancar();

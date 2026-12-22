@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as M from '../../web/js/mensajes.js';
+import { intermedio } from '../../web/js/patron.js';
+
+const taller = {
+  nombre: 'Taller Prueba', telefono: '601 555 0000', whatsapp: '300 000 0000', direccion: 'Calle 1 # 2-3, Bogotá',
+  horario: 'Lun a sáb 9-7', garantia_dias: 30, garantia_condiciones: 'No cubre golpes ni humedad.', dias_abandono: 30,
+};
+const orden = {
+  numero: 'A-0007', estado: 'en_reparacion', fecha_estimada: new Date(2026, 11, 24, 17, 0).getTime(),
+  cliente: { nombre: 'Laura Gómez', whatsapp: '310 123 4567', correo: 'laura@example.com' },
+  equipo: { marca: 'Samsung', modelo: 'Galaxy A52', color: 'Negro', imei: '356789012345678' },
+  falla: 'Pantalla rota', monto: 280000, abono: 80000, garantia_dias: 60,
+};
+
+for (const p of Object.keys(M.PLANTILLAS)) {
+  test(`plantilla "${p}" lleva datos del taller, del cliente, estado, monto y garantía`, () => {
+    const est = { recibido: 'recibido', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
+    const o = { ...orden, estado: est, motivo_demora: 'El repuesto llega el viernes', entregado_en: new Date(2026, 11, 26).getTime() };
+    const t = M.mensajeOrden(p, o, taller, { texto: 'Ya cambiamos el módulo' });
+    for (const s of ['Taller Prueba', 'Calle 1 # 2-3', '601 555 0000', 'Laura', 'A-0007', 'Galaxy A52', '356789012345678', M.ESTADOS[est], '$280.000']) {
+      assert.ok(t.includes(s), `falta "${s}" en ${p}`);
+    }
+    if (!['entregado', 'no_reparable'].includes(est)) {
+      assert.ok(t.includes('Tiempo estimado'), 'falta tiempo estimado');
+      assert.ok(t.includes('24 de diciembre'));
+      assert.ok(t.includes('$200.000'), 'falta saldo');
+    }
+    if (p !== 'no_reparable') {
+      assert.ok(t.includes('60 días'), 'falta garantía');
+      assert.ok(t.includes('No cubre golpes'));
+    }
+  });
+}
+
+test('la demora incluye el motivo y la actualización el texto', () => {
+  assert.ok(M.mensajeOrden('demora', { ...orden, estado: 'demorado', motivo_demora: 'Falta pantalla' }, taller).includes('Falta pantalla'));
+  assert.ok(M.mensajeOrden('actualizacion', orden, taller, { texto: 'Ya llegó' }).includes('Ya llegó'));
+});
+
+test('entregado calcula hasta cuándo va la garantía', () => {
+  const t = M.mensajeOrden('entregado', { ...orden, estado: 'entregado', entregado_en: new Date(2026, 0, 1, 10).getTime() }, taller);
+  assert.ok(t.includes('hasta el') && t.includes('2 de marzo'), t);
+});
+
+test('sin monto dice que se define tras el diagnóstico', () => {
+  assert.ok(M.mensajeOrden('recibido', { ...orden, monto: 0, abono: 0 }, taller).includes('por definir'));
+});
+
+test('mensaje de venta', () => {
+  const v = { numero: 'VA-0001', marca: 'Apple', modelo: 'iPhone 12', capacidad: '128 GB', imei: '351234567890123', precio: 1350000,
+    garantia_dias: 90, garantia_condiciones: 'No cubre pantalla rota.', fecha: new Date(2026, 11, 1).getTime(),
+    comprador: { nombre: 'Pedro Ruiz', documento: '1012345678' } };
+  const t = M.mensajeVenta(v, taller);
+  for (const s of ['Pedro', 'iPhone 12', '351234567890123', '$1.350.000', '90 días', '1 de marzo', 'No cubre pantalla rota', 'Taller Prueba', 'Calle 1']) {
+    assert.ok(t.includes(s), `falta ${s}`);
+  }
+});
+
+test('teléfonos de Colombia a formato internacional', () => {
+  assert.equal(M.telefonoInternacional('310 123 4567'), '573101234567');
+  assert.equal(M.telefonoInternacional('+57 310-123-4567'), '573101234567');
+  assert.equal(M.telefonoInternacional('573101234567'), '573101234567');
+  assert.equal(M.telefonoInternacional('+1 (305) 555-1234'), '13055551234');
+  assert.equal(M.telefonoInternacional('0057 3101234567'), '573101234567');
+  assert.equal(M.telefonoInternacional(''), '');
+});
+
+test('enlaces de WhatsApp por plataforma y app', () => {
+  const t = 'Hola *Laura*\nOrden A-1 & más ✅';
+  const wa = M.enlaceWhatsApp('3101234567', t, 'auto', 'otro');
+  assert.equal(wa, 'https://wa.me/573101234567?text=' + encodeURIComponent(t));
+  assert.equal(decodeURIComponent(wa.split('text=')[1]), t);
+  const bus = M.enlaceWhatsApp('3101234567', t, 'business', 'android');
+  assert.ok(bus.startsWith('intent://send/?phone=573101234567&text='));
+  assert.ok(bus.includes('scheme=whatsapp;package=com.whatsapp.w4b;'));
+  assert.ok(bus.includes('S.browser_fallback_url=' + encodeURIComponent('https://wa.me/573101234567')));
+  assert.ok(bus.endsWith(';end'));
+  assert.ok(M.enlaceWhatsApp('3101234567', t, 'personal', 'android').includes('package=com.whatsapp;'));
+  assert.ok(M.enlaceWhatsApp('3101234567', t, 'personal', 'ios').startsWith('whatsapp://send?phone=573101234567&text='));
+  assert.ok(M.enlaceWhatsApp('3101234567', t, 'business', 'ios').startsWith('https://wa.me/573101234567?text='));
+});
+
+test('enlace de correo con texto plano', () => {
+  const u = M.enlaceCorreo('laura@example.com', 'Orden A-1', 'Hola *Laura*\nTu equipo & más');
+  assert.ok(u.startsWith('mailto:laura@example.com?subject=Orden%20A-1&body='));
+  const cuerpo = decodeURIComponent(u.split('body=')[1]);
+  assert.equal(cuerpo, 'Hola Laura\r\nTu equipo & más');
+});
+
+test('detecta la plataforma', () => {
+  assert.equal(M.plataforma('Mozilla/5.0 (Linux; Android 14; SM-A525F)'), 'android');
+  assert.equal(M.plataforma('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), 'ios');
+  assert.equal(M.plataforma('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'otro');
+});
+
+test('avisos: atrasados, demorados y listos sin recoger', () => {
+  const ahora = Date.UTC(2026, 11, 22);
+  const dia = 86400000;
+  const os = [
+    { id: 1, estado: 'en_reparacion', fecha_estimada: ahora - dia },
+    { id: 2, estado: 'en_reparacion', fecha_estimada: ahora + dia },
+    { id: 3, estado: 'listo', listo_en: ahora - 10 * dia },
+    { id: 4, estado: 'listo', listo_en: ahora - dia },
+    { id: 5, estado: 'entregado', fecha_estimada: ahora - 5 * dia },
+    { id: 6, estado: 'diagnostico', fecha_estimada: ahora - 3 * dia, borrado: 1 },
+    { id: 7, estado: 'demorado', fecha_estimada: ahora + dia },
+  ];
+  const a = M.avisos(os, ahora, 3);
+  assert.deepEqual(a.atrasadas.map((o) => o.id), [1]);
+  assert.deepEqual(a.sinRecoger.map((o) => o.id), [3]);
+  assert.deepEqual(a.demoradas.map((o) => o.id), [7]);
+});
+
+test('formato de pesos colombianos', () => {
+  assert.equal(M.pesos(1350000), '$1.350.000');
+  assert.equal(M.pesos(0), '$0');
+  assert.equal(M.pesos('25000'), '$25.000');
+});
+
+test('patrón: puntos intermedios como en Android', () => {
+  assert.equal(intermedio(1, 3), 2);
+  assert.equal(intermedio(1, 9), 5);
+  assert.equal(intermedio(7, 1), 4);
+  assert.equal(intermedio(1, 6), null);
+  assert.equal(intermedio(2, 8), 5);
+});

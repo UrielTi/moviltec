@@ -1,0 +1,127 @@
+// Celulares vendidos.
+import * as N from './nucleo.js';
+import * as db from './db.js';
+import * as M from './mensajes.js';
+import { numeroOrden } from './sync-core.js';
+import { $, $$, esc, toast, hoja, comprimir, numero, icono, tiempoRelativo } from './ui.js';
+import { titulo } from './app.js';
+import { abrirMensajeria } from './ordenes.js';
+
+export async function vistaVentas(el) {
+  titulo('Ventas');
+  const ventas = (await N.lista('ventas')).sort((a, b) => b.fecha - a.fecha);
+  const mes = new Date(); mes.setDate(1); mes.setHours(0, 0, 0, 0);
+  const delMes = ventas.filter((v) => v.fecha >= mes.getTime());
+  const total = delMes.reduce((s, v) => s + (Number(v.precio) || 0), 0);
+  const conCosto = delMes.filter((v) => v.costo != null && v.costo !== '');
+  const ganancia = conCosto.reduce((s, v) => s + (Number(v.precio) || 0) - Number(v.costo), 0);
+  el.innerHTML = `
+    <div class="stats">
+      <div class="stat">${delMes.length}<small>Este mes</small></div>
+      <div class="stat">${M.pesos(total)}<small>Vendido</small></div>
+      <div class="stat">${conCosto.length ? M.pesos(ganancia) : '—'}<small>Ganancia</small></div>
+    </div>
+    <a class="btn" href="#/venta/nueva">+ Registrar venta</a>
+    <div class="lista">${ventas.map((v) => `<a class="tarjeta" href="#/venta/${esc(v.id)}">
+      <div class="t-fila"><span class="num">${esc(v.numero)}</span><span>${M.pesos(v.precio)}</span></div>
+      <div class="t-titulo">${esc([v.marca, v.modelo, v.capacidad].filter(Boolean).join(' '))}</div>
+      <div class="t-sub">${esc(v.comprador?.nombre || 'Sin comprador')} · ${esc(tiempoRelativo(v.fecha))}</div>
+      ${v._sucio ? '<span class="punto-pend"></span>' : ''}</a>`).join('') || '<div class="vacio">Aún no hay ventas registradas.</div>'}</div>`;
+}
+
+export async function vistaVentaForm(el, id) {
+  const cfg = await N.config();
+  const previa = id ? await db.obtener('ventas', id) : null;
+  titulo(previa ? `Editar ${previa.numero}` : 'Nueva venta', true);
+  const v = previa || { comprador: {}, garantia_dias: cfg.garantia_dias, garantia_condiciones: 'Garantía por defectos de funcionamiento. No cubre golpes, pantalla rota, humedad, equipos abiertos por terceros ni bloqueos por cuentas del comprador.', estado_equipo: 'Usado, buen estado' };
+  const blobs = [];
+  const c = (k, t, val, extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" value="${esc(val ?? '')}" ${extra}></label>`;
+  el.innerHTML = `<form id="f-v" class="pila" autocomplete="off">
+    <h2>Equipo</h2>
+    <div class="dos">${c('marca', 'Marca', v.marca)}${c('modelo', 'Modelo *', v.modelo, 'required')}</div>
+    <div class="dos">${c('color', 'Color', v.color)}${c('capacidad', 'Capacidad', v.capacidad, 'placeholder="128 GB"')}</div>
+    ${c('imei', 'IMEI', v.imei, 'inputmode="numeric"')}
+    ${c('estado_equipo', 'Estado del equipo', v.estado_equipo)}
+    <div class="dos">${c('precio', 'Precio de venta *', v.precio || '', 'inputmode="numeric" required')}${c('costo', 'Costo (opcional)', v.costo ?? '', 'inputmode="numeric"')}</div>
+    <h2>Garantía</h2>
+    ${c('garantia_dias', 'Días de garantía', v.garantia_dias, 'inputmode="numeric"')}
+    <label class="lbl">Condiciones<textarea class="campo" name="garantia_condiciones" rows="3">${esc(v.garantia_condiciones)}</textarea></label>
+    <h2>Comprador</h2>
+    ${c('cp_nombre', 'Nombre', v.comprador?.nombre, 'autocapitalize="words"')}
+    <div class="dos">${c('cp_whatsapp', 'WhatsApp', v.comprador?.whatsapp, 'type="tel" inputmode="tel"')}${c('cp_documento', 'Cédula', v.comprador?.documento, 'inputmode="numeric"')}</div>
+    ${c('cp_correo', 'Correo', v.comprador?.correo, 'type="email" inputmode="email"')}
+    <label class="lbl">Notas<textarea class="campo" name="notas" rows="2">${esc(v.notas)}</textarea></label>
+    <h2>Fotos de cómo se entrega</h2>
+    <div class="fotos" id="v-fotos"></div>
+    <label class="btn sec">${icono('camara')} Tomar o elegir fotos<input type="file" accept="image/*" multiple hidden id="in-v"></label>
+    <div class="barra-accion"><button type="button" class="btn sec" id="v-cancelar">Cancelar</button><button class="btn">Guardar venta</button></div>
+  </form>`;
+  $('#in-v', el).addEventListener('change', async (e) => {
+    for (const a of e.target.files) blobs.push(await comprimir(a));
+    e.target.value = '';
+    $('#v-fotos', el).innerHTML = blobs.map((b) => `<div class="foto"><img src="${URL.createObjectURL(b)}" alt=""></div>`).join('');
+  });
+  $('#v-cancelar', el).addEventListener('click', () => history.back());
+  $('#f-v', el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    if (!f.modelo.trim()) return toast('Escribe el modelo', 'error');
+    if (!numero(f.precio)) return toast('Escribe el precio', 'error');
+    const datos = {
+      ...(previa || {}),
+      marca: f.marca.trim(), modelo: f.modelo.trim(), color: f.color.trim(), capacidad: f.capacidad.trim(), imei: f.imei.trim(),
+      estado_equipo: f.estado_equipo.trim(), precio: numero(f.precio), costo: f.costo ? numero(f.costo) : null,
+      garantia_dias: numero(f.garantia_dias), garantia_condiciones: f.garantia_condiciones.trim(),
+      comprador: { nombre: f.cp_nombre.trim(), whatsapp: f.cp_whatsapp.trim(), correo: f.cp_correo.trim(), documento: f.cp_documento.trim() },
+      notas: f.notas.trim(),
+    };
+    if (!previa) {
+      const n = await N.siguienteNumero('venta');
+      Object.assign(datos, { id: N.id(), numero: numeroOrden(N.estado.dispositivo.letra, n, 'V'), fecha: N.ahora(), vendido_por: N.estado.dispositivo.nombre });
+    }
+    const g = await N.guardar('ventas', datos);
+    for (const b of blobs) await N.guardarImagen(b, { tabla: 'ventas', id: g.id }, 'entrega');
+    toast('Venta guardada', 'ok');
+    location.hash = '#/venta/' + g.id + (previa ? '' : '?enviar=1');
+  });
+}
+
+export async function vistaVenta(el, idq) {
+  const [id, qs] = idq.split('?');
+  const v = await db.obtener('ventas', id);
+  if (!v || v.borrado) { el.innerHTML = '<div class="vacio">Venta no encontrada.</div>'; return; }
+  titulo(`Venta ${v.numero}`, true);
+  const fotos = await N.fotosDe(id);
+  const fin = (v.fecha || 0) + (Number(v.garantia_dias) || 0) * 86400000;
+  el.innerHTML = `
+    <div class="tarjeta-plana">
+      <h3>${esc([v.marca, v.modelo, v.color, v.capacidad].filter(Boolean).join(' '))}</h3>
+      <dl class="datos">
+        ${v.imei ? `<dt>IMEI</dt><dd class="mono">${esc(v.imei)}</dd>` : ''}
+        <dt>Estado</dt><dd>${esc(v.estado_equipo || '—')}</dd>
+        <dt>Precio</dt><dd>${M.pesos(v.precio)}</dd>
+        ${v.costo != null && v.costo !== '' ? `<dt>Costo</dt><dd>${M.pesos(v.costo)}</dd><dt>Ganancia</dt><dd>${M.pesos(v.precio - v.costo)}</dd>` : ''}
+        <dt>Fecha</dt><dd>${esc(M.fecha(v.fecha))}</dd>
+        <dt>Garantía</dt><dd class="${fin < Date.now() ? 'sec' : 'naranja'}">${Number(v.garantia_dias) || 0} días · ${fin < Date.now() ? 'vencida' : 'hasta ' + esc(M.fecha(fin, false))}</dd>
+      </dl>
+      ${v.garantia_condiciones ? `<p class="sec chico">${esc(v.garantia_condiciones)}</p>` : ''}
+    </div>
+    <div class="tarjeta-plana"><h3>Comprador</h3><p>${esc(v.comprador?.nombre || '—')}</p>
+      <p class="sec">${[v.comprador?.whatsapp, v.comprador?.correo, v.comprador?.documento && 'C.C. ' + v.comprador.documento].filter(Boolean).map(esc).join(' · ')}</p></div>
+    <div class="tarjeta-plana"><h3>Fotos de entrega</h3><div class="fotos">${fotos.map((f) => `<div class="foto" data-fid="${esc(f.id)}"><span class="cargando"></span></div>`).join('') || '<p class="sec">Sin fotos.</p>'}</div></div>
+    ${v.notas ? `<div class="tarjeta-plana"><h3>Notas</h3><p>${esc(v.notas)}</p></div>` : ''}
+    <div class="fila-botones"><button class="btn" id="b-msg">${icono('wa')} Enviar al comprador</button><a class="btn sec" href="#/venta/${esc(id)}/editar">Editar</a></div>`;
+  for (const div of $$('[data-fid]', el)) {
+    N.imagen(div.dataset.fid).then((b) => {
+      if (!b) return;
+      const url = URL.createObjectURL(b);
+      div.insertAdjacentHTML('afterbegin', `<img src="${url}" alt="">`); div.querySelector('.cargando')?.remove();
+      div.onclick = () => hoja(`<img class="foto-grande" src="${url}" alt=""><button class="btn sec" data-cerrar>Cerrar</button>`);
+    });
+  }
+  $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'venta', registro: v, plantilla: 'venta' }));
+  if (new URLSearchParams(qs || '').get('enviar') || new URLSearchParams(location.hash.split('?')[1] || '').get('enviar')) {
+    history.replaceState(null, '', '#/venta/' + id);
+    if (v.comprador?.whatsapp || v.comprador?.correo) abrirMensajeria({ tipo: 'venta', registro: v, plantilla: 'venta' });
+  }
+}

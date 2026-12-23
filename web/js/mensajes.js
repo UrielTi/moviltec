@@ -2,7 +2,7 @@
 
 export const ESTADOS = {
   recibido: 'Recibido',
-  diagnostico: 'En diagnóstico',
+  diagnostico: 'En revisión',
   esperando_repuesto: 'Esperando repuesto',
   en_reparacion: 'En reparación',
   demorado: 'Demorado',
@@ -14,6 +14,9 @@ export const ESTADOS_ABIERTOS = ['recibido', 'diagnostico', 'esperando_repuesto'
 
 export const PLANTILLAS = {
   recibido: 'Equipo recibido',
+  revision: 'En revisión',
+  repuesto: 'Esperando repuesto',
+  reparacion: 'En reparación',
   actualizacion: 'Novedad / actualización',
   demora: 'Va a tardar más',
   listo: 'Listo para recoger',
@@ -22,6 +25,35 @@ export const PLANTILLAS = {
 };
 
 const DIA = 86400000;
+
+/** Mensaje que corresponde a cada estado (siempre opcional: el cliente puede no tener cómo leerlo). */
+export function plantillaPorEstado(e) {
+  return {
+    recibido: 'recibido', diagnostico: 'revision', esperando_repuesto: 'repuesto', en_reparacion: 'reparacion',
+    demorado: 'demora', listo: 'listo', entregado: 'entregado', no_reparable: 'no_reparable',
+  }[e] || 'actualizacion';
+}
+
+/** Formas de pago, las mismas del inventario. */
+export const METODOS_PAGO = ['Efectivo', 'Nequi', 'Nu', 'Bancolombia'];
+
+/** ¿El cliente tiene a dónde avisarle? (a veces deja su único celular en el taller) */
+export const tieneContacto = (c = {}) => !!(String(c.whatsapp || '').trim() || String(c.correo || '').trim());
+
+/**
+ * Al tocar varias veces WhatsApp, Business o correo para el mismo aviso, el historial guarda un solo
+ * evento. Devuelve el evento de mensaje reciente (15 min) de esa orden y plantilla, si existe.
+ */
+export function mensajeReciente(eventos, ordenId, plantilla, ahora = Date.now()) {
+  return eventos
+    .filter((e) => !e.borrado && e.orden_id === ordenId && e.tipo === 'mensaje' && e.plantilla === plantilla && ahora - e.fecha < 15 * 60000)
+    .sort((a, b) => b.fecha - a.fecha)[0] || null;
+}
+
+/** Texto del historial para un mensaje enviado por uno o varios canales. */
+export function textoMensaje(plantilla, canales) {
+  return `Mensaje “${PLANTILLAS[plantilla] || 'venta'}” por ${[...new Set(canales)].join(' y ')}`;
+}
 
 export function pesos(n) {
   const v = Math.round(Number(n) || 0);
@@ -80,7 +112,7 @@ function ficha(o, taller, { conFalla = true } = {}) {
   if (conFalla && o.falla) l.push(`*Falla reportada:* ${o.falla}`);
   if (o.diagnostico) l.push(`*Diagnóstico:* ${o.diagnostico}`);
   l.push(`*Estado:* ${ESTADOS[o.estado] || o.estado}${o.estado === 'demorado' && o.motivo_demora ? ` (${o.motivo_demora})` : ''}`);
-  if (!['entregado', 'no_reparable'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
+  if (!['listo', 'entregado', 'no_reparable'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
   const monto = Number(o.monto) || 0;
   if (monto > 0) {
     l.push(`*Valor:* ${pesos(monto)} · *Abono:* ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}`);
@@ -108,6 +140,16 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
     case 'recibido':
       p.push(`Hola ${nombre}, te saluda ${taller.nombre || 'el taller'}. Recibimos tu equipo y ya quedó registrado. 📱`);
       break;
+    case 'revision':
+      p.push(`Hola ${nombre}, tu equipo ya está en revisión. 🔎 Te avisamos apenas tengamos el diagnóstico y el valor.`);
+      break;
+    case 'repuesto':
+      p.push(`Hola ${nombre}, estamos esperando el repuesto para tu equipo. Apenas llegue seguimos con la reparación.`);
+      if (o.motivo_demora) p.push(`*Repuesto:* ${o.motivo_demora}`);
+      break;
+    case 'reparacion':
+      p.push(`Hola ${nombre}, ya estamos reparando tu equipo. 🔧 Te avisamos cuando esté listo.`);
+      break;
     case 'actualizacion':
       p.push(`Hola ${nombre}, te contamos cómo va tu equipo:`);
       if (extra.texto) p.push(`📝 ${extra.texto}`);
@@ -117,7 +159,8 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
       if (o.motivo_demora) p.push(`*Motivo:* ${o.motivo_demora}`);
       break;
     case 'listo':
-      p.push(`¡Hola ${nombre}! ✅ Tu equipo está listo. Puedes recogerlo cuando quieras en nuestro horario.`);
+      p.push(`¡Hola ${nombre}! ✅ Tu equipo está listo. Puedes venir por él cuando quieras${taller.horario ? ' en nuestro horario' : ''}.`);
+      if (taller.direccion) p.push(`📍 *Dónde recogerlo:* ${taller.direccion}${taller.horario ? `\n🕘 ${taller.horario}` : ''}`);
       break;
     case 'entregado':
       p.push(`Hola ${nombre}, gracias por confiar en ${taller.nombre || 'nosotros'}. Te entregamos tu equipo. 🙌`);

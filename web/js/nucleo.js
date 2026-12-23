@@ -1,7 +1,7 @@
 // Núcleo: dispositivo, guardado local y sincronización con el PC.
 import * as db from './db.js';
 import { conDefectos } from './taller.js';
-import { TABLAS, aCambio, aLocal, decidirEntrante, puedeLimpiar, nuevoId, horaCorregida, calcularDesfase } from './sync-core.js';
+import { TABLAS, aCambio, aLocal, decidirEntrante, puedeLimpiar, nuevoId, horaCorregida, calcularDesfase, candidatosServidor } from './sync-core.js';
 
 export { TALLER_DEFECTO } from './taller.js';
 
@@ -9,6 +9,7 @@ const oyentes = new Set();
 export const estado = {
   dispositivo: null, token: null, servidor: '', desfase: 0,
   enLinea: false, sincronizando: false, ultimaSync: 0, pendientes: 0, error: '',
+  remoto: false,   // true si la última sincronización fue por Tailscale (lejos del taller)
 };
 export function escuchar(fn) { oyentes.add(fn); return () => oyentes.delete(fn); }
 function avisar(evento) { for (const f of oyentes) try { f(evento); } catch (e) { console.error(e); } }
@@ -18,7 +19,7 @@ export async function cargar() {
   if (d) {
     estado.dispositivo = d.dispositivo;
     estado.token = d.token;
-    estado.servidor = d.servidor || location.origin;
+    estado.servidor = (await db.meta('servidor_bueno')) || d.servidor || location.origin;
   }
   estado.desfase = await db.meta('desfase', 0);
   estado.ultimaSync = await db.meta('ultimaSync', 0);
@@ -90,6 +91,7 @@ export async function emparejar(codigo, nombre, local = false) {
   const guardado = { ...d, servidor: location.origin };
   await db.ponerMeta('dispositivo', guardado);
   await db.ponerMeta('desde', 0);
+  await db.ponerMeta('servidor_bueno', location.origin);
   estado.dispositivo = d.dispositivo;
   estado.token = d.token;
   estado.servidor = location.origin;
@@ -102,6 +104,29 @@ export async function olvidarEmparejamiento() {
   await db.ponerMeta('dispositivo', null);
   estado.dispositivo = null; estado.token = null;
   avisar({ tipo: 'emparejado' });
+}
+
+/**
+ * El PC se puede ver por el Wi-Fi del taller o, lejos, por Tailscale. Se prueba primero la última
+ * dirección que funcionó y luego las demás que el PC avisó en la última sincronización.
+ */
+async function elegirServidor() {
+  const d = await db.meta('dispositivo');
+  const lista = candidatosServidor(estado.servidor, d?.servidor || location.origin, await db.meta('servidores', []));
+  for (const s of lista) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch(s + '/api/ping', { cache: 'no-store', signal: ctrl.signal, headers: { Authorization: 'Bearer ' + estado.token } });
+      if (r.status === 200 || r.status === 401) {
+        estado.servidor = s;
+        estado.remoto = /\.ts\.net(:|$)/i.test(new URL(s).host);
+        await db.ponerMeta('servidor_bueno', s);
+        return s;
+      }
+    } catch { /* esta dirección no responde: probar la siguiente */ } finally { clearTimeout(t); }
+  }
+  throw new TypeError('sin conexión');
 }
 
 let temporizador = null;
@@ -126,6 +151,7 @@ export async function sincronizar() {
   avisar({ tipo: 'sync' });
   let subidos = 0, bajados = 0;
   try {
+    if (!estado.enLinea) await elegirServidor();
     await subirArchivos();
     for (let vuelta = 0; vuelta < 50; vuelta++) {
       const desde = await db.meta('desde', 0);
@@ -166,6 +192,7 @@ export async function sincronizar() {
         if (aplicar.length) await db.ponerVarios(t, aplicar);
       }
       await db.ponerMeta('desde', d.hasta);
+      if (Array.isArray(d.direcciones) && d.direcciones.length) await db.ponerMeta('servidores', d.direcciones);
       const quedan = await contarPendientes();
       if (!d.mas && (quedan === 0 || enviados.length === 0 || vuelta > 3)) break;
     }

@@ -76,7 +76,7 @@ class PruebasServidor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="moviltec-test-"))
-        cls.est, cls.servidores = moviltec.iniciar(cls.tmp, PUERTO, PUERTO + 1, usar_https=True)
+        cls.est, cls.servidores = moviltec.iniciar(cls.tmp, PUERTO, PUERTO + 1, usar_https=True, revisar_remoto=False)
         cls.url = f"http://127.0.0.1:{cls.est.puerto_http}"
 
     @classmethod
@@ -299,7 +299,6 @@ class PruebasDatos(unittest.TestCase):
         validar("ordenes", orden())
         casos = [
             (orden(nombre=" "), "nombre"),
-            (orden(cliente={"nombre": "Ana"}), "WhatsApp o correo"),
             (orden(estado="perdido"), "estado"),
             (orden(estado="demorado"), "motivo"),
             (orden(monto=-5), "monto"),
@@ -315,6 +314,8 @@ class PruebasDatos(unittest.TestCase):
         validar("ordenes", orden(estado="demorado", motivo_demora="Repuesto importado"))
         validar("ordenes", orden(desbloqueo={"tipo": "patron", "cifrado": {"iv": "a", "ct": "b", "sal": "c"}}))
         validar("ordenes", orden(cliente={"nombre": "Ana", "correo": "ana@example.com"}))
+        # sin WhatsApp ni correo: el cliente dejó su único celular
+        validar("ordenes", orden(cliente={"nombre": "Ana"}))
 
     def test_validacion_de_ventas_y_otros(self):
         validar("ventas", {"modelo": "A52", "precio": 900000, "costo": None})

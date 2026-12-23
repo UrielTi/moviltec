@@ -102,8 +102,7 @@ def validar(tabla: str, datos) -> None:
         cli = datos.get("cliente")
         if not isinstance(cli, dict) or not str(cli.get("nombre", "")).strip():
             raise ErrorDatos("la orden necesita el nombre del cliente")
-        if not (str(cli.get("whatsapp", "")).strip() or str(cli.get("correo", "")).strip()):
-            raise ErrorDatos("la orden necesita WhatsApp o correo del cliente")
+        # WhatsApp y correo son opcionales: a veces el cliente deja su único celular
         if datos.get("estado") not in ESTADOS:
             raise ErrorDatos("estado no válido")
         if datos.get("estado") == "demorado" and not str(datos.get("motivo_demora", "")).strip():
@@ -118,6 +117,7 @@ def validar(tabla: str, datos) -> None:
     elif tabla == "eventos":
         if not str(datos.get("orden_id", "")).strip():
             raise ErrorDatos("el evento necesita orden_id")
+        _num(datos, "pago_monto")
     elif tabla == "fotos":
         if not str(datos.get("ref_id", "")).strip():
             raise ErrorDatos("la foto necesita ref_id")

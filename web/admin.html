@@ -73,6 +73,10 @@
       <div class="url" id="url"></div>
       <button class="sec" id="nuevo">Generar otro código</button>
     </section>
+    <section class="caja" id="caja-remoto">
+      <h2>Conexión a distancia (Tailscale)</h2>
+      <div id="remoto"><p class="sec chico">Revisando…</p></div>
+    </section>
     <section class="caja" id="caja-cert">
       <h2>Certificado del taller (una vez por celular)</h2>
       <p class="sec chico">Permite que la app funcione sin conexión y use la cámara. Escanéalo con el celular y sigue los pasos.</p>
@@ -92,7 +96,7 @@
     </section>
     <section class="caja">
       <h2>Actividad de sincronización</h2>
-      <p class="sec chico">Aquí ves cuándo un celular que estuvo trabajando sin conexión vuelve y sube lo que registró.</p>
+      <p class="sec chico">Cuándo cada celular le envió al PC lo que registró. No es el historial de los equipos: ese está en cada orden.</p>
       <table><thead><tr><th>Hora</th><th>Dispositivo</th><th>Qué subió</th><th>Bajó</th></tr></thead><tbody id="log"></tbody></table>
     </section>
   </div>
@@ -123,7 +127,7 @@ async function cargar(post = false) {
     <td>${x.total_subidos}</td><td>${esc(x.ultima_ip || '')}</td>
     <td>${x.revocado ? '' : `<button class="sec" data-rev="${esc(x.id)}">Desconectar</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="sec">Todavía no hay celulares.</td></tr>';
   const primero = d.registro[0]?.id;
-  document.getElementById('log').innerHTML = d.registro.map((s) => {
+  document.getElementById('log').innerHTML = agrupar(d.registro).map((s) => {
     const qu = Object.entries(s.detalle.nuevos_por_tabla || {}).map(([k, n]) => `${n} ${NOMBRES[k] || k} nuevos`);
     const act = s.aplicados - Object.values(s.detalle.nuevos_por_tabla || {}).reduce((a, b) => a + b, 0);
     if (act > 0) qu.push(`${act} cambios`);
@@ -131,6 +135,64 @@ async function cargar(post = false) {
     return `<tr class="${ultimoLog !== null && s.id > ultimoLog ? 'flash' : ''}"><td>${hora(s.fecha)}</td><td><span class="letra">${esc(s.letra)}</span> ${esc(s.nombre)}</td><td>${qu.join(', ') || '—'}</td><td>${s.descargados}</td></tr>`;
   }).join('') || '<tr><td colspan="4" class="sec">Sin actividad todavía.</td></tr>';
   ultimoLog = primero ?? 0;
+  pintarRemoto(d.remoto || {}, d.https);
+}
+
+// Un ingreso se sube en varias sincronizaciones seguidas (orden, firma, fotos, historial):
+// se juntan las del mismo celular con menos de 3 minutos entre sí para leerlas como una sola.
+function agrupar(registro) {
+  const out = [];
+  for (const s of registro) {   // vienen de la más nueva a la más vieja
+    const g = out[out.length - 1];
+    if (g && g.dispositivo === s.dispositivo && g.desde - s.fecha < 180000) {
+      g.desde = s.fecha;
+      g.aplicados += s.aplicados;
+      g.descargados += s.descargados;
+      g.detalle.rechazados = (g.detalle.rechazados || 0) + (s.detalle.rechazados || 0);
+      for (const [k, n] of Object.entries(s.detalle.nuevos_por_tabla || {})) g.detalle.nuevos_por_tabla[k] = (g.detalle.nuevos_por_tabla[k] || 0) + n;
+    } else {
+      out.push({ ...s, desde: s.fecha, detalle: { rechazados: s.detalle.rechazados || 0, nuevos_por_tabla: { ...(s.detalle.nuevos_por_tabla || {}) } } });
+    }
+  }
+  return out;
+}
+
+// ---------- conexión a distancia ----------
+let ultimoRemoto = '';
+function pintarRemoto(r, https) {
+  const caja = document.getElementById('remoto');
+  const pasosBase = `<ol class="pasos">
+      <li>Instala <b>Tailscale</b> en este PC desde <span class="url" style="padding:2px 6px">tailscale.com/download</span> y entra con una cuenta del taller (sirve Google).</li>
+      <li>Instala la app <b>Tailscale</b> en cada celular y entra con la <b>misma cuenta</b>.</li>
+      <li>En <span class="url" style="padding:2px 6px">login.tailscale.com/admin/dns</span> activa <b>MagicDNS</b> y <b>HTTPS Certificates</b>.</li>
+      <li>Toca <b>Revisar de nuevo</b>.</li></ol>`;
+  let html;
+  if (!https) html = '<p class="aviso">Primero hace falta HTTPS (instala Git para Windows y reinicia Moviltec).</p>';
+  else if (!r.revisado) html = '<p class="sec chico">Revisando…</p>';
+  else if (r.listo) {
+    html = `<p class="ok"><b>Activa.</b> Los celulares con Tailscale prendido sincronizan desde cualquier lugar, con datos o con otro Wi-Fi.</p>
+      <div class="url">${esc(r.url)}</div>
+      <p class="sec chico">No hay que hacer nada en los celulares ya emparejados: cuando no ven el Wi-Fi del taller, usan esta dirección solos. Este PC debe estar prendido y con Moviltec abierto.</p>`;
+  } else if (!r.instalado) {
+    html = `<p class="sec chico">Para registrar y ver los equipos lejos del taller, sin abrir nada a internet.</p>${pasosBase}`;
+  } else if (!r.conectado) {
+    html = `<p class="aviso">Tailscale está instalado pero no ha iniciado sesión en este PC.</p>${pasosBase}`;
+  } else if (!r.https_activo) {
+    html = `<p class="aviso">Tailscale está conectado como <b>${esc(r.nombre)}</b>, pero falta activar los certificados HTTPS.</p>
+      <ol class="pasos"><li>Abre <span class="url" style="padding:2px 6px">login.tailscale.com/admin/dns</span>.</li><li>Activa <b>MagicDNS</b> y luego <b>HTTPS Certificates</b>.</li><li>Toca <b>Revisar de nuevo</b>.</li></ol>`;
+  } else {
+    html = `<p class="alerta">${esc(r.error || 'No se pudo activar la conexión a distancia.')}</p>${pasosBase}`;
+  }
+  const clave = JSON.stringify(r);
+  if (clave === ultimoRemoto) return;   // el panel se refresca cada 4 s: no repintar si no cambió
+  ultimoRemoto = clave;
+  caja.innerHTML = html + '<button class="sec" id="remoto-btn">Revisar de nuevo</button>';
+  document.getElementById('remoto-btn').onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Revisando…';
+    const d = await (await fetch('/api/admin/remoto', { method: 'POST' })).json();
+    ultimoRemoto = '';
+    pintarRemoto(d.remoto || {}, d.https);
+  };
 }
 document.getElementById('nuevo').onclick = () => cargar(true);
 

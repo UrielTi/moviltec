@@ -42,6 +42,16 @@ export function puedeLimpiar(localAhora, enviado) {
   return !!localAhora && localAhora.actualizado === enviado.actualizado && localAhora.por === enviado.por;
 }
 
+/** Direcciones del PC a probar, sin repetir: la última que sirvió, la del emparejamiento y las que avisó el PC. */
+export function candidatosServidor(actual, origen, avisadas = []) {
+  const out = [];
+  for (const s of [actual, origen, ...(Array.isArray(avisadas) ? avisadas : [])]) {
+    const v = String(s || '').replace(/\/+$/, '');
+    if (/^https?:\/\/[^/]+$/i.test(v) && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 const ALFABETO = '0123456789abcdefghijkmnpqrstuvwxyz';
 /** Id único global: letra del dispositivo + tiempo + aleatorio. No choca entre celulares sin conexión. */
 export function nuevoId(letra, ahora = Date.now(), rnd = (n) => {

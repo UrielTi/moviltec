@@ -25,13 +25,14 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import actualizador  # noqa: E402
 import certs  # noqa: E402
+import tailscale  # noqa: E402
 from datos import Base, ErrorDatos  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -74,6 +75,52 @@ class Estado:
         self.actualizacion = None             # última consulta a GitHub (se guarda 1 hora)
         self.actualizacion_hora = 0.0
         self.actualizando = False
+        self.remoto = {"instalado": False, "conectado": False, "nombre": "", "ips": [], "https_activo": False,
+                       "cert": None, "error": "", "revisado": False}
+        self.ctx_remoto: ssl.SSLContext | None = None   # certificado de Tailscale (se elige por SNI)
+
+    def revisar_remoto(self) -> dict:
+        """Consulta Tailscale y carga su certificado para atender a los celulares que están lejos."""
+        info = tailscale.consultar(self.certs)
+        info["revisado"] = True
+        if info.get("cert") and self.https:
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                ctx.load_cert_chain(str(info["cert"][0]), str(info["cert"][1]))
+                self.ctx_remoto = ctx
+            except (ssl.SSLError, OSError) as e:
+                info["error"] = f"No se pudo cargar el certificado de Tailscale: {e}"
+                self.ctx_remoto = None
+        else:
+            self.ctx_remoto = None
+        self.remoto = info
+        return info
+
+    def remoto_listo(self) -> bool:
+        return bool(self.ctx_remoto and self.remoto.get("nombre"))
+
+    def direcciones(self) -> list[str]:
+        """Direcciones por donde los celulares pueden llegar al PC (Wi-Fi del taller y Tailscale)."""
+        if not self.https:
+            return []
+        out = [f"https://{ip}:{self.puerto_https}" for ip in ips_locales()]
+        if self.remoto_listo():
+            out.append(f"https://{self.remoto['nombre']}:{self.puerto_https}")
+        return out
+
+    def origen_permitido(self, origen: str) -> bool:
+        """CORS: la app abierta desde una dirección del PC puede sincronizar por otra (Wi-Fi ↔ Tailscale)."""
+        try:
+            u = urlparse(origen)
+        except ValueError:
+            return False
+        if u.scheme not in ("https", "http") or not u.hostname:
+            return False
+        propios = {"127.0.0.1", "localhost", *ips_locales(), *self.remoto.get("ips", [])}
+        if self.remoto.get("nombre"):
+            propios.add(self.remoto["nombre"])
+        return u.hostname.lower() in propios
 
     def buscar_actualizacion(self, forzar=False) -> dict:
         if forzar or not self.actualizacion or time.time() - self.actualizacion_hora > 3600:
@@ -104,6 +151,30 @@ def crear_manejador(est: Estado):
         def _cabeceras_comunes(self):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            origen = self.headers.get("Origin")
+            if origen and urlparse(self.path).path.startswith("/api/") and not urlparse(self.path).path.startswith("/api/admin") \
+                    and est.origen_permitido(origen):
+                self.send_header("Access-Control-Allow-Origin", origen)
+                self.send_header("Vary", "Origin")
+
+        def do_OPTIONS(self):
+            # pre-consulta del navegador cuando la app sincroniza por la otra dirección del PC
+            p = urlparse(self.path).path
+            origen = self.headers.get("Origin") or ""
+            if not p.startswith("/api/") or p.startswith("/api/admin") or not est.origen_permitido(origen):
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", origen)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Vary", "Origin")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def _json(self, codigo: int, obj) -> None:
             cuerpo = json.dumps(obj, ensure_ascii=False).encode()
@@ -217,6 +288,11 @@ def crear_manejador(est: Estado):
                         return self._json(403, {"error": "Solo desde el PC"})
                     d = self._cuerpo_json()
                     return self._json(200, est.base.emparejar(None, d.get("nombre") or "PC", local=True))
+                if p == "/api/admin/remoto":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    est.revisar_remoto()
+                    return self._json(200, self._estado_admin())
                 if p == "/api/admin/codigo":
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
@@ -251,6 +327,7 @@ def crear_manejador(est: Estado):
                     d = self._cuerpo_json()
                     r = est.base.sincronizar(disp, int(d.get("desde") or 0), d.get("cambios") or [],
                                              self.client_address[0])
+                    r["direcciones"] = est.direcciones()
                     return self._json(200, r)
                 return self._json(404, {"error": "No encontrado"})
             except ErrorDatos as e:
@@ -296,6 +373,10 @@ def crear_manejador(est: Estado):
                 "dispositivos": est.base.dispositivos(), "registro": est.base.registro_sync(),
                 "totales": {t: est.base.contar(t) for t in ("ordenes", "ventas", "fotos", "eventos")},
                 "seq": est.base.seq_actual(),
+                "remoto": {k: v for k, v in est.remoto.items() if k != "cert"} | {
+                    "listo": est.remoto_listo(),
+                    "url": f"https://{est.remoto['nombre']}:{est.puerto_https}/" if est.remoto_listo() else "",
+                },
             }
 
     return Manejador
@@ -328,7 +409,8 @@ def _escuchar(manejador, puerto: int, max_intentos: int = 20, esperar: float = 0
 
 
 def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: int = PUERTO_HTTPS,
-            usar_https: bool = True, esperar_puertos: float = 0) -> tuple[Estado, list[ServidorHilos]]:
+            usar_https: bool = True, esperar_puertos: float = 0,
+            revisar_remoto: bool = True) -> tuple[Estado, list[ServidorHilos]]:
     est = Estado(carpeta_datos)
     manejador = crear_manejador(est)
     srv_http = _escuchar(manejador, puerto_http, esperar=esperar_puertos)
@@ -344,6 +426,12 @@ def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: i
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(str(par[0]), str(par[1]))
+
+            def elegir_certificado(sock, nombre, _ctx):
+                # el nombre de Tailscale (*.ts.net) usa su certificado público; el Wi-Fi, el del taller
+                if nombre and est.ctx_remoto and nombre.lower() == est.remoto.get("nombre"):
+                    sock.context = est.ctx_remoto
+            ctx.sni_callback = elegir_certificado
             srv_https = _escuchar(manejador, puerto_https, esperar=esperar_puertos)
             srv_https.socket = ctx.wrap_socket(srv_https.socket, server_side=True, do_handshake_on_connect=False)
             est.puerto_https = srv_https.server_address[1]
@@ -351,6 +439,15 @@ def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: i
             servidores.append(srv_https)
     for s in servidores:
         threading.Thread(target=s.serve_forever, daemon=True).start()
+    if est.https and revisar_remoto:
+        def vigilar_remoto():
+            while True:   # Tailscale puede conectarse después; el certificado se renueva solo
+                try:
+                    est.revisar_remoto()
+                except Exception as e:  # noqa: BLE001
+                    est.remoto["error"] = str(e)
+                time.sleep(600 if not est.remoto_listo() else 12 * 3600)
+        threading.Thread(target=vigilar_remoto, daemon=True).start()
     return est, servidores
 
 

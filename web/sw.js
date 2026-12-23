@@ -1,10 +1,10 @@
 // Service worker: guarda la app en el celular para abrirla aunque el PC esté apagado o lejos.
 // Los datos no pasan por aquí (van en IndexedDB); la API nunca se guarda en caché.
-const VERSION = 'moviltec-v1.2.0';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
+const VERSION = 'moviltec-v1.3.0';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
 const ARCHIVOS = [
   '/', '/index.html', '/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/nucleo.js', '/js/db.js', '/js/sync-core.js', '/js/mensajes.js', '/js/cripto.js',
-  '/js/ui.js', '/js/ordenes.js', '/js/ventas.js', '/js/patron.js', '/js/firma.js', '/js/taller.js',
+  '/js/ui.js', '/js/ordenes.js', '/js/ventas.js', '/js/patron.js', '/js/firma.js', '/js/taller.js', '/js/metricas.js',
   '/iconos/icono.svg', '/iconos/icono-180.png', '/iconos/icono-192.png', '/iconos/icono-512.png',
 ];
 

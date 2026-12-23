@@ -1,5 +1,6 @@
 // Ingreso de equipos, detalle de la orden, estados, novedades y mensajes al cliente.
 import { puntos } from './taller.js';
+import { FALLAS } from './metricas.js';
 import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as C from './cripto.js';
@@ -13,7 +14,6 @@ import { clavePIN, titulo } from './app.js';
 const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
 const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo'];
 const ACCESORIOS = ['Cargador', 'Cable', 'Estuche', 'Vidrio templado', 'Caja', 'Lápiz'];
-const FALLAS = ['Pantalla rota', 'Cambio de batería', 'No carga', 'No enciende', 'Se mojó', 'Software / se reinicia', 'Cámara', 'Audio / micrófono', 'Pin de carga', 'Señal'];
 const CHEQUEO = [
   ['enciende', 'Enciende', ['Sí', 'No', 'A veces']],
   ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen']],
@@ -80,7 +80,8 @@ export async function vistaIngreso(el, idOrden) {
       <label class="lbl">Nombre *<input class="campo" name="c_nombre" value="${esc(o.cliente.nombre)}" autocapitalize="words" required></label>
       <label class="lbl">Correo<input class="campo" name="c_correo" type="email" inputmode="email" value="${esc(o.cliente.correo)}"></label>
       <label class="lbl">Cédula (opcional)<input class="campo" name="c_documento" inputmode="numeric" value="${esc(o.cliente.documento)}"></label>
-      <p class="sec chico">Se necesita WhatsApp o correo para avisarle.</p>
+      <label class="lbl">Otro contacto (opcional)<input class="campo" name="c_otro" value="${esc(o.cliente.otro_contacto)}" placeholder="Ej. Hermana Laura 310 555 1234"></label>
+      <p class="sec chico">El WhatsApp y el correo son opcionales: si el cliente deja su único celular, regístralo sin contacto o anota el de un familiar.</p>
     </section>
     <section data-paso="1" class="pila" hidden>
       <h2>Equipo</h2>
@@ -114,7 +115,7 @@ export async function vistaIngreso(el, idOrden) {
     </section>
     <section data-paso="4" class="pila" hidden>
       <h2>Falla reportada</h2>
-      ${chips('fallas', FALLAS, [], true)}
+      ${chips('fallas', FALLAS, o.fallas || [], true)}
       <textarea class="campo" name="falla" rows="3" placeholder="Qué dice el cliente que le pasa">${esc(o.falla)}</textarea>
       <label class="lbl">Diagnóstico<textarea class="campo" name="diagnostico" rows="2">${esc(o.diagnostico)}</textarea></label>
       <label class="lbl">Repuestos<input class="campo" name="repuestos" value="${esc(o.repuestos)}"></label>
@@ -132,6 +133,7 @@ export async function vistaIngreso(el, idOrden) {
         <label class="lbl">Invertido (opcional)<input class="campo" name="invertido" inputmode="numeric" value="${o.invertido || ''}" placeholder="Repuestos, $"></label>
         <label class="lbl">Garantía (días)<input class="campo" name="garantia_dias" inputmode="numeric" value="${o.garantia_dias ?? cfg.garantia_dias}"></label>
       </div>
+      <div id="abono-metodo" class="pila" ${o.abono && !previa ? '' : 'hidden'}><span class="sec chico">¿Cómo pagó el abono?</span>${chips('metodo_abono', M.METODOS_PAGO, o.metodo_abono || 'Efectivo')}</div>
       <p class="sec chico" id="saldo"></p>
     </section>
     ${previa ? '' : `<section data-paso="5" class="pila" hidden>
@@ -223,6 +225,7 @@ export async function vistaIngreso(el, idOrden) {
   const pintarSaldo = () => {
     const m = numero(f.monto.value), a = numero(f.abono.value), inv = numero(f.invertido.value);
     $('#saldo', el).textContent = m ? `Saldo: ${M.pesos(Math.max(0, m - a))}${inv ? ' · Ganancia estimada: ' + M.pesos(m - inv) : ''}` : '';
+    if (!previa) $('#abono-metodo', el).hidden = !a;
   };
   ['monto', 'abono', 'invertido'].forEach((k) => f[k].addEventListener('input', pintarSaldo));
   pintarSaldo();
@@ -255,7 +258,6 @@ export async function vistaIngreso(el, idOrden) {
   const validarPaso = () => {
     if (paso === 0) {
       if (!f.c_nombre.value.trim()) return 'Escribe el nombre del cliente';
-      if (!f.c_whatsapp.value.trim() && !f.c_correo.value.trim()) return 'Escribe el WhatsApp o el correo del cliente';
       if (f.c_correo.value && !/^\S+@\S+\.\S+$/.test(f.c_correo.value)) return 'Revisa el correo';
     }
     if (paso === 1 && !f.e_marca.value.trim() && !f.e_modelo.value.trim()) return 'Escribe al menos la marca o el modelo';
@@ -304,11 +306,11 @@ export async function vistaIngreso(el, idOrden) {
       ...(previa || {}),
       tipo: leerChips(el, 'tipo') || 'reparacion',
       orden_anterior: f.orden_anterior.value.trim(),
-      cliente: { nombre: f.c_nombre.value.trim(), whatsapp: f.c_whatsapp.value.trim(), correo: f.c_correo.value.trim(), documento: f.c_documento.value.trim() },
+      cliente: { nombre: f.c_nombre.value.trim(), whatsapp: f.c_whatsapp.value.trim(), correo: f.c_correo.value.trim(), documento: f.c_documento.value.trim(), otro_contacto: f.c_otro.value.trim() },
       equipo: { marca: f.e_marca.value.trim(), modelo: f.e_modelo.value.trim(), color: f.e_color.value.trim(), imei: f.e_imei.value.trim() },
       accesorios: leerChips(el, 'accesorios'), sim: f.sim.value, memoria: f.memoria.value,
       recepcion, desbloqueo,
-      falla: f.falla.value.trim(), diagnostico: f.diagnostico.value.trim(), repuestos: f.repuestos.value.trim(),
+      falla: f.falla.value.trim(), fallas: leerChips(el, 'fallas'), diagnostico: f.diagnostico.value.trim(), repuestos: f.repuestos.value.trim(),
       fecha_estimada: deInputFecha(f.fecha_estimada.value),
       monto: numero(f.monto.value), abono: numero(f.abono.value), invertido: f.invertido.value ? numero(f.invertido.value) : null,
       garantia_dias: numero(f.garantia_dias.value),
@@ -326,17 +328,27 @@ export async function vistaIngreso(el, idOrden) {
     for (const blob of o.fotos_nuevas) await N.guardarImagen(blob, { tabla: 'ordenes', id: guardada.id }, 'recepcion');
     if (!previa) {
       await N.guardarImagen(await firma.png(), { tabla: 'ordenes', id: guardada.id }, 'firma');
-      await N.guardar('eventos', { orden_id: guardada.id, tipo: 'estado', estado: 'recibido', texto: 'Equipo recibido', fecha: ahora, autor: N.estado.dispositivo.nombre });
+      // un solo evento por el ingreso (con el abono, si dejó)
+      const metodo = leerChips(el, 'metodo_abono') || 'Efectivo';
+      await N.guardar('eventos', {
+        orden_id: guardada.id, tipo: 'estado', estado: 'recibido', fecha: ahora, autor: N.estado.dispositivo.nombre,
+        texto: datos.abono ? `Equipo recibido · abonó ${M.pesos(datos.abono)} (${metodo})` : 'Equipo recibido',
+        ...(datos.abono ? { pago_monto: datos.abono, pago_metodo: metodo } : {}),
+      });
       toast(`Orden ${guardada.numero} guardada`, 'ok');
-      location.hash = `#/orden/${guardada.id}?enviar=recibido`;
+      location.replace(`#/orden/${guardada.id}?nuevo=1`);
     } else {
-      await N.guardar('eventos', { orden_id: guardada.id, tipo: 'edicion', texto: 'Datos de la orden editados', fecha: ahora, autor: N.estado.dispositivo.nombre });
+      if (JSON.stringify(sinMeta(previa)) !== JSON.stringify(sinMeta(guardada))) {
+        await N.guardar('eventos', { orden_id: guardada.id, tipo: 'edicion', texto: 'Datos de la orden editados', fecha: ahora, autor: N.estado.dispositivo.nombre });
+      }
       toast('Cambios guardados', 'ok');
       history.back();
     }
   }
   irA(0);
 }
+
+const sinMeta = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('_') && !['actualizado', 'por'].includes(k)));
 
 // ====================== DETALLE ======================
 export async function vistaOrden(el, id, q = new URLSearchParams()) {
@@ -363,9 +375,12 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <button class="btn" id="b-estado">Cambiar estado</button>
       <button class="btn sec" id="b-msg">${icono('wa')} Mensaje</button>
     </div>
+    ${M.ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo' ? `<button class="btn ${o.estado === 'listo' ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
+    ${o.estado === 'entregado' && o.pago_final ? `<p class="sec chico centro">Pagado ${esc(M.pesos(o.pago_final.monto))} en ${esc(o.pago_final.metodo)} · ${esc(M.fecha(o.entregado_en))}</p>` : ''}
     <div class="tarjeta-plana">
       <h3>${esc(o.cliente?.nombre)}</h3>
-      <p class="sec">${[o.cliente?.whatsapp, o.cliente?.correo].filter(Boolean).map(esc).join(' · ')}</p>
+      <p class="sec">${[o.cliente?.whatsapp, o.cliente?.correo].filter(Boolean).map(esc).join(' · ') || 'Sin contacto (dejó su único celular)'}</p>
+      ${o.cliente?.otro_contacto ? `<p class="sec">Otro contacto: ${esc(o.cliente.otro_contacto)}</p>` : ''}
       ${o.cliente?.whatsapp ? `<a class="btn sec chico" href="tel:${esc(o.cliente.whatsapp.replace(/\s/g, ''))}">Llamar</a>` : ''}
     </div>
     <div class="tarjeta-plana">
@@ -394,7 +409,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
         ${o.invertido != null && o.invertido !== '' ? `<dt>Invertido</dt><dd>${M.pesos(o.invertido)}</dd><dt>Ganancia</dt><dd>${M.pesos(ganancia)}</dd>` : ''}
         <dt>Garantía</dt><dd>${Number(o.garantia_dias) || 0} días</dd>
       </dl>
-      <button class="btn sec chico" id="b-abono">Registrar abono</button>
+      ${M.saldo(o) > 0 && o.estado !== 'entregado' ? '<button class="btn sec chico" id="b-abono">Registrar abono</button>' : ''}
     </div>
     <div class="tarjeta-plana">
       <h3>Fotos</h3>
@@ -403,7 +418,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     </div>
     <div class="tarjeta-plana">
       <div class="t-fila"><h3>Historial</h3><button class="btn chico" id="b-novedad">+ Novedad</button></div>
-      <ol class="historial">${eventos.map((e) => `<li><b>${esc(e.texto)}</b>${e.tipo === 'mensaje' ? ' ' + icono('wa', 'mini') : ''}<small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
+      <ol class="historial">${eventos.map((e) => `<li class="h-${esc(e.tipo)}"><b>${e.tipo === 'mensaje' ? icono('wa', 'mini') + ' ' : ''}${esc(e.texto)}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
     </div>
     <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a></div>
     <p class="sec chico centro">Recibido ${esc(M.fecha(o.recibido_en))}${o.recibido_por ? ' por ' + esc(o.recibido_por) : ''}${o._sucio ? ' · pendiente por subir al PC' : ''}</p>`;
@@ -425,14 +440,16 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   });
 
   $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
-  $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: plantillaPorEstado(o.estado) }));
+  $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
+  $('#b-entregar', el)?.addEventListener('click', () => entregar(o, () => vistaOrden(el, id)));
   $('#b-novedad', el).addEventListener('click', () => novedad(o, el));
-  $('#b-abono', el).addEventListener('click', async () => {
-    const v = await pedirTexto('¿Cuánto abona el cliente?', { modo: 'numeric', placeholder: '$', boton: 'Registrar' });
-    if (!v || !numero(v)) return;
-    const n = numero(v);
-    await N.guardar('ordenes', { ...(await db.obtener('ordenes', id)), abono: (Number(o.abono) || 0) + n });
-    await N.guardar('eventos', { orden_id: id, tipo: 'pago', texto: `Abono de ${M.pesos(n)}`, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
+  $('#b-abono', el)?.addEventListener('click', async () => {
+    const pago = await pedirPago('Registrar abono', M.saldo(o), { sugerir: false });
+    if (!pago) return;
+    const actual = await db.obtener('ordenes', id);
+    await N.guardar('ordenes', { ...actual, abono: (Number(actual.abono) || 0) + pago.monto });
+    await N.guardar('eventos', { orden_id: id, tipo: 'pago', texto: `Abono de ${M.pesos(pago.monto)} (${pago.metodo})`, pago_monto: pago.monto, pago_metodo: pago.metodo, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
+    toast('Abono registrado', 'ok');
     vistaOrden(el, id);
   });
   $('#b-ver', el)?.addEventListener('click', async () => {
@@ -456,6 +473,12 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     vistaOrden(el, id);
   });
 
+  if (q.get('nuevo')) {
+    history.replaceState(null, '', '#/orden/' + id);
+    if (M.tieneContacto(o.cliente) && (await confirmar(`Orden ${o.numero} guardada. ¿Enviarle el comprobante al cliente ahora?`, 'Enviar', 'No, después'))) {
+      abrirMensajeria({ tipo: 'orden', registro: o, plantilla: 'recibido' });
+    }
+  }
   if (q.get('enviar')) {
     history.replaceState(null, '', '#/orden/' + id);
     abrirMensajeria({ tipo: 'orden', registro: o, plantilla: q.get('enviar') });
@@ -464,10 +487,6 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     history.replaceState(null, '', '#/orden/' + id);
     ponerEstado(o, 'demorado', el);
   }
-}
-
-function plantillaPorEstado(e) {
-  return { recibido: 'recibido', demorado: 'demora', esperando_repuesto: 'demora', listo: 'listo', entregado: 'entregado', no_reparable: 'no_reparable' }[e] || 'actualizacion';
 }
 
 function cambiarEstado(o, el) {
@@ -481,7 +500,9 @@ function cambiarEstado(o, el) {
 }
 
 async function ponerEstado(o, estado, el) {
+  if (estado === 'entregado') return entregar(o, () => vistaOrden(el, o.id));
   const actual = await db.obtener('ordenes', o.id);
+  if (actual.estado === estado && estado !== 'demorado' && estado !== 'esperando_repuesto') return toast('El equipo ya está en ese estado');
   const cambios = { estado };
   let texto = M.ESTADOS[estado];
   if (estado === 'demorado' || estado === 'esperando_repuesto') {
@@ -493,24 +514,85 @@ async function ponerEstado(o, estado, el) {
     texto += motivo ? `: ${motivo.trim()}` : '';
   }
   if (estado === 'listo') cambios.listo_en = N.ahora();
-  if (estado === 'entregado' || estado === 'no_reparable') {
-    cambios.entregado_en = N.ahora();
-    const saldo = M.saldo(actual);
-    if (saldo > 0 && estado === 'entregado' && (await confirmar(`¿El cliente pagó el saldo de ${M.pesos(saldo)}?`, 'Sí, pagó', 'No'))) {
-      cambios.abono = Number(actual.monto) || 0;
-      texto += ` · pagó ${M.pesos(saldo)}`;
-    }
-  }
-  const nueva = await N.guardar('ordenes', { ...actual, ...cambios });
+  if (estado === 'no_reparable') cambios.entregado_en = N.ahora();
+  await N.guardar('ordenes', { ...actual, ...cambios });
   await N.guardar('eventos', { orden_id: o.id, tipo: 'estado', estado, texto, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
-  if (estado === 'entregado' && nueva.desbloqueo?.cifrado && (await confirmar('Equipo entregado. ¿Borrar su clave de desbloqueo?', 'Borrar', 'Conservar'))) {
-    await N.guardar('ordenes', { ...(await db.obtener('ordenes', o.id)), desbloqueo: { tipo: nueva.desbloqueo.tipo } });
-  }
   await vistaOrden(el, o.id);
-  const plantilla = plantillaPorEstado(estado);
-  if (plantilla !== 'actualizacion' && (await confirmar(`Estado: ${M.ESTADOS[estado]}. ¿Avisar al cliente ahora?`, 'Avisar', 'Después'))) {
-    abrirMensajeria({ tipo: 'orden', registro: await db.obtener('ordenes', o.id), plantilla });
+  await ofrecerAviso(o.id, estado);
+}
+
+/** Avisar es opcional: muchos clientes no pueden leer el mensaje porque su celular es el que está en reparación. */
+async function ofrecerAviso(id, estado) {
+  const o = await db.obtener('ordenes', id);
+  if (!M.tieneContacto(o.cliente)) return toast(`Estado: ${M.ESTADOS[estado]}`, 'ok');
+  if (await confirmar(`Estado: ${M.ESTADOS[estado]}. ¿Avisarle al cliente?`, 'Avisar', 'No avisar')) {
+    abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(estado) });
   }
+}
+
+/** Hoja para registrar un pago: monto y forma de pago (como en el inventario). */
+function pedirPago(tituloHoja, sugerido, { sugerir = true, extra = '', despues = '', boton = 'Registrar pago' } = {}) {
+  return new Promise((ok) => {
+    let listo = false;
+    const { el: h, cerrar } = hoja(`<h3>${esc(tituloHoja)}</h3>
+      <form class="pila" novalidate>${extra}
+        <label class="lbl">¿Cuánto paga?<input class="campo grande" name="monto" inputmode="numeric" value="${sugerir && sugerido ? sugerido : ''}" placeholder="$"></label>
+        <span class="sec chico">Forma de pago</span>
+        <div class="chips envolver" data-chips="metodo">${M.METODOS_PAGO.map((m, i) => `<button type="button" class="chip ${i ? '' : 'on'}" data-v="${esc(m)}">${esc(m)}</button>`).join('')}<button type="button" class="chip" data-v="otra">Otra…</button></div>
+        <input class="campo" name="otra" placeholder="¿Cuál? Ej. Daviplata, tarjeta" hidden>${despues}
+        <button class="btn">${esc(boton)}</button>
+      </form>`, { alCerrar: () => { if (!listo) ok(null); } });
+    const f = h.querySelector('form');
+    activarChips(h);
+    h.addEventListener('cambio', () => { f.otra.hidden = leerChips(h, 'metodo') !== 'otra'; if (!f.otra.hidden) f.otra.focus(); });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const monto = numero(f.monto.value);
+      let metodo = leerChips(h, 'metodo') || 'Efectivo';
+      if (metodo === 'otra') metodo = f.otra.value.trim();
+      if (!metodo) return toast('Escribe la forma de pago', 'error');
+      const datos = Object.fromEntries(new FormData(f));
+      listo = true; cerrar();
+      ok({ monto, metodo, datos });
+    });
+  });
+}
+
+/**
+ * Completa el arreglo: el equipo se entrega y queda registrado cuánto pagó y cómo.
+ * Guarda un solo evento en el historial con el pago.
+ */
+export async function entregar(o, alTerminar) {
+  const actual = await db.obtener('ordenes', o.id);
+  const saldo = M.saldo(actual);
+  const tieneClave = !!actual.desbloqueo?.cifrado;
+  const pago = await pedirPago(`Entregar ${actual.numero}`, saldo, {
+    extra: `<dl class="datos"><dt>Valor</dt><dd>${actual.monto ? M.pesos(actual.monto) : 'Sin definir'}</dd><dt>Ya abonó</dt><dd>${M.pesos(actual.abono)}</dd><dt>Saldo</dt><dd class="naranja">${M.pesos(saldo)}</dd></dl>
+      ${actual.monto ? '' : '<label class="lbl">Valor final del arreglo<input class="campo" name="valor" inputmode="numeric" placeholder="$"></label>'}`,
+    boton: 'Entregar y registrar pago',
+    despues: `<label class="lbl">Invertido en repuestos (opcional)<input class="campo" name="invertido" inputmode="numeric" value="${actual.invertido ?? ''}" placeholder="$"></label>
+      ${tieneClave ? '<label class="check"><input type="checkbox" name="borrar_clave" checked> Borrar la clave de desbloqueo al entregar</label>' : ''}`,
+  });
+  if (!pago) return;
+  const ahora = N.ahora();
+  const monto = Number(actual.monto) || numero(pago.datos.valor) || 0;
+  const cambios = {
+    estado: 'entregado', entregado_en: ahora, monto,
+    abono: (Number(actual.abono) || 0) + pago.monto,
+    pago_final: { monto: pago.monto, metodo: pago.metodo, fecha: ahora },
+  };
+  if (pago.datos.invertido !== undefined && pago.datos.invertido !== '') cambios.invertido = numero(pago.datos.invertido);
+  if (tieneClave && pago.datos.borrar_clave) cambios.desbloqueo = { tipo: actual.desbloqueo.tipo };
+  await N.guardar('ordenes', { ...actual, ...cambios });
+  await N.guardar('eventos', {
+    orden_id: o.id, tipo: 'estado', estado: 'entregado', fecha: ahora, autor: N.estado.dispositivo.nombre,
+    texto: pago.monto ? `Entregado · pagó ${M.pesos(pago.monto)} (${pago.metodo})` : 'Entregado',
+    ...(pago.monto ? { pago_monto: pago.monto, pago_metodo: pago.metodo } : {}),
+  });
+  const debe = Math.max(0, monto - cambios.abono);
+  toast(debe ? `Entregado. Queda debiendo ${M.pesos(debe)}` : 'Entregado y pagado', debe ? 'error' : 'ok');
+  await alTerminar?.();
+  await ofrecerAviso(o.id, 'entregado');
 }
 
 function novedad(o, el) {
@@ -581,10 +663,19 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
     div.addEventListener('click', () => { div.classList.toggle('on'); if (div.classList.contains('on')) marcadas.add(div.dataset.fid); else marcadas.delete(div.dataset.fid); });
   }
   h.querySelector(`[data-wa="${preferida}"]`)?.classList.remove('sec');
-  const registrar = (canal) => N.guardar('eventos', {
-    orden_id: registro.id, tipo: 'mensaje', canal, plantilla,
-    texto: `Mensaje “${M.PLANTILLAS[plantilla] || 'venta'}” por ${canal}`, fecha: N.ahora(), autor: N.estado.dispositivo?.nombre,
-  });
+  // Tocar varias veces WhatsApp, Business o correo para el mismo aviso deja un solo evento en el historial.
+  const registrar = async (canal) => {
+    const previo = M.mensajeReciente(await N.lista('eventos'), registro.id, plantilla, N.ahora());
+    if (previo) {
+      const canales = [...new Set([...(previo.canales || [previo.canal]), canal])];
+      if (canales.length === (previo.canales || [previo.canal]).length) return;
+      return N.guardar('eventos', { ...previo, canales, texto: M.textoMensaje(plantilla, canales) });
+    }
+    return N.guardar('eventos', {
+      orden_id: registro.id, tipo: 'mensaje', canal, canales: [canal], plantilla,
+      texto: M.textoMensaje(plantilla, [canal]), fecha: N.ahora(), autor: N.estado.dispositivo?.nombre,
+    });
+  };
   const abrir = (url) => {
     const a = document.createElement('a');
     a.href = url;

@@ -3,8 +3,9 @@ import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as C from './cripto.js';
 import { $, $$, esc, toast, hoja, confirmar, tiempoRelativo, icono, numero } from './ui.js';
-import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos } from './mensajes.js';
-import { vistaIngreso, vistaOrden, abrirMensajeria } from './ordenes.js';
+import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha } from './mensajes.js';
+import { resumen, periodo } from './metricas.js';
+import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 
 const vista = () => $('#vista');
@@ -66,6 +67,7 @@ function pintarSync() {
   else if (e.sincronizando) { clase = 'gira'; texto = 'Sincronizando…'; }
   else if (!e.enLinea) { clase = 'off'; texto = e.pendientes ? `Sin PC · ${e.pendientes} por subir` : 'Sin conexión con el PC'; }
   else if (e.pendientes) { clase = 'pend'; texto = `${e.pendientes} por subir`; }
+  else if (e.remoto) texto = 'Al día · a distancia';
   el.className = 'sync ' + clase;
   el.innerHTML = `${icono('sync')}<span>${esc(texto)}</span>`;
   el.title = e.error || (e.ultimaSync ? 'Última sincronización ' + tiempoRelativo(e.ultimaSync) : '');
@@ -103,6 +105,7 @@ async function router() {
     if (partes[0] === 'venta' && partes[2] === 'editar') return await vistaVentaForm(vista(), partes[1]);
     if (partes[0] === 'venta') return await vistaVenta(vista(), partes[1]);
     if (partes[0] === 'ajustes') return await vistaAjustes();
+    if (partes[0] === 'metricas') return await vistaMetricas();
     location.hash = '#/';
   } catch (e) {
     console.error(e);
@@ -117,7 +120,7 @@ async function vistaInicio() {
   const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
   const cfg = await N.config();
   const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
-  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado)).length;
+  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo').length;
   const listos = ordenes.filter((o) => o.estado === 'listo').length;
   vista().innerHTML = `
     <div class="stats">
@@ -134,19 +137,24 @@ async function vistaInicio() {
     const q = busqueda.trim().toLowerCase();
     const atr = new Set(av.atrasadas.map((o) => o.id));
     const fl = ordenes.filter((o) => {
-      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado)) return false;
+      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado) && o.estado !== 'listo') return false;
       if (filtro === 'listos' && o.estado !== 'listo') return false;
       if (filtro === 'entregados' && !['entregado', 'no_reparable'].includes(o.estado)) return false;
       if (!q) return true;
       return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.equipo?.imei, o.equipo?.marca, o.equipo?.modelo]
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
-    $('#lista').innerHTML = fl.length ? fl.map((o) => tarjetaOrden(o, atr.has(o.id))).join('')
+    if (filtro === 'activos') fl.sort((a, b) => (b.estado === 'listo') - (a.estado === 'listo'));   // los listos para entregar, arriba
+    $('#lista').innerHTML = fl.length ? fl.map((o) => (o.estado === 'listo'
+      ? `<div class="aviso">${tarjetaOrden(o, atr.has(o.id))}<button class="btn chico" data-entregar="${esc(o.id)}">Entregar y registrar pago</button></div>`
+      : tarjetaOrden(o, atr.has(o.id)))).join('')
       : `<div class="vacio">${ordenes.length ? 'No hay equipos con ese filtro.' : 'Aún no hay equipos.<br>Toca <b>+</b> para registrar el primer ingreso.'}</div>`;
   };
   pintar();
   $('#q').addEventListener('input', (e) => { busqueda = e.target.value; pintar(); });
-  vista().addEventListener('click', (e) => {
+  vista().addEventListener('click', async (e) => {
+    const en = e.target.closest('[data-entregar]');
+    if (en) return entregar(await db.obtener('ordenes', en.dataset.entregar), () => router());
     const f = e.target.closest('[data-f]');
     if (f) { e.preventDefault(); filtro = f.dataset.f; $$('#filtros .chip').forEach((c) => c.classList.toggle('on', c.dataset.f === filtro)); pintar(); }
   });
@@ -235,7 +243,7 @@ async function vistaAjustes() {
       <button class="btn" id="b-sync">Sincronizar ahora</button>
       <button class="btn sec" id="b-olvidar">Desemparejar este celular</button>
     </div>
-    <p class="sec chico centro">Moviltec 1.0 · Los datos se guardan en este celular y en el PC del taller.</p>`;
+    <p class="sec chico centro">Moviltec · Los datos se guardan en este celular y en el PC del taller.</p>`;
 
   $('#f-taller').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -253,6 +261,53 @@ async function vistaAjustes() {
   $('#b-olvidar').addEventListener('click', async () => {
     if (e.pendientes && !(await confirmar(`Hay ${e.pendientes} cambios sin subir al PC. Si desemparejas, no se subirán hasta emparejar otra vez. ¿Seguir?`))) return;
     if (await confirmar('¿Desemparejar este celular del PC?')) { await N.olvidarEmparejamiento(); router(); }
+  });
+}
+
+// ---------- métricas ----------
+let periodoMetricas = 'hoy';
+async function vistaMetricas() {
+  titulo('Métricas');
+  const [ordenes, eventos, ventas] = await Promise.all([N.lista('ordenes'), N.lista('eventos'), N.lista('ventas')]);
+  const PERIODOS = [['hoy', 'Hoy'], ['ayer', 'Ayer'], ['semana', 'Esta semana'], ['mes', 'Este mes']];
+  const pintar = () => {
+    const { desde, hasta } = periodo(periodoMetricas, N.ahora());
+    const r = resumen({ ordenes, eventos, ventas }, desde, hasta);
+    const maxD = Math.max(1, ...r.porDanio.map((d) => d.n));
+    const maxM = Math.max(1, ...r.porMetodo.map((d) => d.n));
+    const barras = (lista, max, fmt) => lista.map((d) => `<li><div class="b-fila"><span>${esc(d.nombre)}</span><b>${esc(fmt(d.n))}</b></div><div class="b-pista"><div class="b-barra" style="width:${Math.max(4, Math.round((d.n / max) * 100))}%"></div></div></li>`).join('');
+    $('#met').innerHTML = `
+      <div class="stats">
+        <div class="stat">${r.ingresados}<small>Ingresados</small></div>
+        <div class="stat">${r.entregados}<small>Entregados</small></div>
+        <div class="stat">${esc(pesos(r.cobrado))}<small>Cobrado</small></div>
+      </div>
+      <div class="tarjeta-plana">
+        <h3>Tipos de daño de los ingresados</h3>
+        ${r.porDanio.length ? `<ul class="barras">${barras(r.porDanio, maxD, (n) => n)}</ul>` : '<p class="sec">No entraron equipos en este periodo.</p>'}
+      </div>
+      <div class="tarjeta-plana">
+        <h3>Cómo pagaron</h3>
+        ${r.porMetodo.length ? `<ul class="barras">${barras(r.porMetodo, maxM, pesos)}</ul>` : '<p class="sec">No hay pagos en este periodo.</p>'}
+        <dl class="datos">
+          ${r.conCosto ? `<dt>Ganancia de lo entregado</dt><dd>${esc(pesos(r.ganancia))}</dd>` : ''}
+          ${r.ventas.n ? `<dt>Celulares vendidos</dt><dd>${r.ventas.n} · ${esc(pesos(r.ventas.total))}</dd>` : ''}
+          <dt>Por cobrar (equipos en taller)</dt><dd class="naranja">${esc(pesos(r.porCobrar))}</dd>
+        </dl>
+      </div>
+      <div class="tarjeta-plana">
+        <h3>Pagos registrados <span class="cuenta">${r.pagos.length}</span></h3>
+        ${r.pagos.length ? `<ul class="pagos">${r.pagos.map((p) => `<li><a href="#/orden/${esc(p.orden_id)}"><span><b>${esc(p.orden.numero)}</b> · ${esc(p.orden.cliente?.nombre)}<small>${esc(fecha(p.fecha))} · ${esc(p.metodo)}</small></span><b>${esc(pesos(p.monto))}</b></a></li>`).join('')}</ul>` : '<p class="sec">Sin pagos todavía.</p>'}
+      </div>`;
+  };
+  vista().innerHTML = `<div class="chips" id="periodos">${PERIODOS.map(([k, t]) => `<button class="chip ${periodoMetricas === k ? 'on' : ''}" data-p="${k}">${t}</button>`).join('')}</div><div id="met" class="pila"></div>`;
+  pintar();
+  $('#periodos').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-p]');
+    if (!b) return;
+    periodoMetricas = b.dataset.p;
+    $$('#periodos .chip').forEach((c) => c.classList.toggle('on', c.dataset.p === periodoMetricas));
+    pintar();
   });
 }
 

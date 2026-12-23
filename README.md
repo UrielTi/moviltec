@@ -33,6 +33,20 @@ cd Moviltec
 
 No pide iniciar sesión: el repositorio es público. Los datos del taller (`datos/`) nunca se suben.
 
+## Conexión a distancia (Tailscale)
+
+Para registrar y ver los equipos lejos del taller (con datos móviles u otro Wi-Fi), sin abrir nada a internet:
+
+1. Instala **Tailscale** en el PC del taller (`tailscale.com/download`) y entra con una cuenta del taller.
+2. Instala la app **Tailscale** en cada celular y entra con la **misma cuenta**.
+3. En `login.tailscale.com/admin/dns` activa **MagicDNS** y **HTTPS Certificates**.
+4. En el panel del PC, tarjeta **Conexión a distancia**, toca **Revisar de nuevo** hasta que diga **Activa**.
+
+Los celulares ya emparejados no necesitan nada más: cuando no ven el Wi-Fi del taller, sincronizan por
+la dirección de Tailscale (`https://nombre-del-pc.xxxx.ts.net:8781`) con el certificado público que
+entrega Tailscale. El PC debe estar prendido y con Moviltec abierto. En la barra de arriba sale
+**«Al día · a distancia»**.
+
 ## Actualizaciones
 
 El panel del PC revisa GitHub al abrirse. Si hay una versión nueva muestra **«Hay una versión nueva»**
@@ -48,7 +62,7 @@ esa etiqueta.
 
 - **Ingreso por pasos** (cliente → equipo → estado → desbloqueo → falla y valor → firma):
   - tipo de ingreso: reparación, solo diagnóstico o garantía (con la orden anterior);
-  - cliente con WhatsApp y/o correo; reconoce a un cliente que ya vino antes;
+  - cliente con WhatsApp y/o correo (opcionales: a veces deja su único celular) y otro contacto; reconoce a un cliente que ya vino antes;
   - marca, modelo, color, IMEI/serie, accesorios, SIM y memoria;
   - lista de chequeo al recibir: si enciende, pantalla, táctil, golpes, tapa, humedad, cámaras,
     carga, botones, señal y cuenta iCloud/Google; fotos opcionales;

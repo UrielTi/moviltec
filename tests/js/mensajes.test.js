@@ -16,13 +16,14 @@ const orden = {
 
 for (const p of Object.keys(M.PLANTILLAS)) {
   test(`plantilla "${p}" lleva datos del taller, del cliente, estado, monto y garantía`, () => {
-    const est = { recibido: 'recibido', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
+    const est = { recibido: 'recibido', revision: 'diagnostico', repuesto: 'esperando_repuesto', reparacion: 'en_reparacion', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
     const o = { ...orden, estado: est, motivo_demora: 'El repuesto llega el viernes', entregado_en: new Date(2026, 11, 26).getTime() };
     const t = M.mensajeOrden(p, o, taller, { texto: 'Ya cambiamos el módulo' });
     for (const s of ['Taller Prueba', 'Calle 1 # 2-3', '601 555 0000', 'Laura', 'A-0007', 'Galaxy A52', '356789012345678', M.ESTADOS[est], '$280.000']) {
       assert.ok(t.includes(s), `falta "${s}" en ${p}`);
     }
-    if (!['entregado', 'no_reparable'].includes(est)) {
+    if (est === 'listo') assert.ok(!t.includes('Tiempo estimado'), 'un equipo listo no lleva tiempo estimado');
+    if (!['listo', 'entregado', 'no_reparable'].includes(est)) {
       assert.ok(t.includes('Tiempo estimado'), 'falta tiempo estimado');
       assert.ok(t.includes('24 de diciembre'));
       assert.ok(t.includes('$200.000'), 'falta saldo');

@@ -96,7 +96,7 @@ function bloqueGarantia(o, taller, desde) {
   let t = `🛡️ *Garantía:* ${dias} días sobre la reparación realizada`;
   if (desde) t += `, hasta el ${fecha(desde + dias * DIA, false)}`;
   t += '.';
-  if (taller.garantia_condiciones) t += `\n${taller.garantia_condiciones}`;
+  for (const linea of String(taller.garantia_condiciones || '').split('\n').map((x) => x.trim()).filter(Boolean)) t += `\n• ${linea}`;
   return t;
 }
 
@@ -133,9 +133,13 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
   const g = bloqueGarantia(o, taller, plantilla === 'entregado' ? (o.entregado_en || Date.now()) : null);
   if (g && plantilla !== 'no_reparable') p.push(g);
   if (plantilla === 'listo' && taller.dias_abandono) {
-    p.push(`Recuerda recogerlo en los próximos ${taller.dias_abandono} días. Trae este comprobante.`);
+    p.push(`Recuerda recogerlo en los próximos ${taller.dias_abandono} días. Trae este comprobante. Pasados ${taller.dias_abandono} días no nos hacemos responsables por el equipo.`);
   }
-  if (plantilla === 'recibido') p.push('Guarda este mensaje como comprobante de tu orden.');
+  if (plantilla === 'recibido') {
+    const c = String(taller.condiciones_ingreso || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    if (c.length) p.push('📋 *Ten en cuenta:*\n' + c.map((x) => `• ${x}`).join('\n'));
+    p.push('Guarda este mensaje como comprobante de tu orden.');
+  }
   p.push(bloqueTaller(taller));
   return p.filter(Boolean).join('\n\n');
 }

@@ -126,3 +126,32 @@ test('patrón: puntos intermedios como en Android', () => {
   assert.equal(intermedio(1, 6), null);
   assert.equal(intermedio(2, 8), 5);
 });
+
+// ---------- condiciones de la orden de servicio del taller
+import { conDefectos, TALLER_DEFECTO, puntos } from '../../web/js/taller.js';
+
+test('las condiciones por defecto son las de la orden de servicio en papel', () => {
+  const c = conDefectos({});
+  for (const s of ['reportados como perdidos o robados', 'mojados o en avanzado estado de deterioro', 'reclamados después de 30 días', 'Ley 1581'])
+    assert.ok(c.condiciones_ingreso.includes(s), s);
+  for (const s of ['solamente por el repuesto cambiado', 'display, táctil ni flex', 'equipos de segunda', 'sellos de garantía', 'Ley 1231'])
+    assert.ok(c.garantia_condiciones.includes(s), s);
+  assert.equal(puntos(c.condiciones_ingreso).length, 4);
+});
+
+test('los textos viejos sin cambiar se actualizan, pero lo escrito por el taller se respeta', () => {
+  const viejo = 'La garantía cubre solo la pieza cambiada y la mano de obra realizada. No cubre golpes, humedad, pantallas rotas después de la entrega, equipos abiertos por terceros ni sellos rotos.';
+  assert.equal(conDefectos({ garantia_condiciones: viejo, nombre: 'Mi taller' }).garantia_condiciones, TALLER_DEFECTO.garantia_condiciones);
+  assert.equal(conDefectos({ nombre: 'Mi taller' }).nombre, 'Mi taller');
+  assert.equal(conDefectos({ garantia_condiciones: 'Mi texto propio' }).garantia_condiciones, 'Mi texto propio');
+});
+
+test('el cliente recibe las condiciones y la garantía punto por punto', () => {
+  const t = conDefectos({ ...taller, garantia_condiciones: '' });   // sin texto propio: usa el del papel
+  const recibido = M.mensajeOrden('recibido', orden, t);
+  assert.ok(recibido.includes('*Ten en cuenta:*\n• De ninguna manera se responde'));
+  assert.ok(recibido.includes('• No nos hacemos responsables por teléfonos que sean reclamados después de 30 días.'));
+  const entregado = M.mensajeOrden('entregado', { ...orden, entregado_en: Date.now() }, t);
+  assert.ok(entregado.includes('• La garantía es solamente por el repuesto cambiado y no cubre display, táctil ni flex.'));
+  assert.ok(M.mensajeOrden('listo', orden, t).includes('Pasados 30 días no nos hacemos responsables'));
+});

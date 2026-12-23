@@ -1,14 +1,9 @@
 // Núcleo: dispositivo, guardado local y sincronización con el PC.
 import * as db from './db.js';
+import { conDefectos } from './taller.js';
 import { TABLAS, aCambio, aLocal, decidirEntrante, puedeLimpiar, nuevoId, horaCorregida, calcularDesfase } from './sync-core.js';
 
-export const TALLER_DEFECTO = {
-  id: 'taller', nombre: 'Moviltec', telefono: '', whatsapp: '', direccion: '', correo: '', horario: '',
-  garantia_dias: 30,
-  garantia_condiciones: 'La garantía cubre solo la pieza cambiada y la mano de obra realizada. No cubre golpes, humedad, pantallas rotas después de la entrega, equipos abiertos por terceros ni sellos rotos.',
-  condiciones_ingreso: 'Autorizo la revisión del equipo. El taller no responde por la información guardada (haz copia de seguridad) ni por fallas ocultas que aparezcan al abrirlo. Los equipos mojados o que no encienden se reciben sin garantía sobre fallas adicionales. Pasados los días indicados sin recoger el equipo, el taller puede cobrar bodegaje. Autorizo el tratamiento de mis datos personales para gestionar esta orden (Ley 1581 de 2012).',
-  dias_abandono: 30, dias_recordatorio: 3, prefijo: '',
-};
+export { TALLER_DEFECTO } from './taller.js';
 
 const oyentes = new Set();
 export const estado = {
@@ -53,7 +48,7 @@ export async function lista(tabla) {
 }
 
 export async function config() {
-  return { ...TALLER_DEFECTO, ...((await db.obtener('config', 'taller')) || {}) };
+  return conDefectos((await db.obtener('config', 'taller')) || {});
 }
 
 /** Siguiente número de orden o venta de este dispositivo (A-0001, A-0002...). */

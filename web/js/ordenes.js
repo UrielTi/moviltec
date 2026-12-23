@@ -1,4 +1,5 @@
 // Ingreso de equipos, detalle de la orden, estados, novedades y mensajes al cliente.
+import { puntos } from './taller.js';
 import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as C from './cripto.js';
@@ -233,7 +234,7 @@ export async function vistaIngreso(el, idOrden) {
     if (leerChips(el, 'r_enciende') === 'No') extra.push('El equipo no enciende: no fue posible revisar pantalla, cámaras, táctil ni otras funciones al recibirlo.');
     if (leerChips(el, 'tipo') === 'diagnostico') extra.push('Solo diagnóstico: el cliente decide si autoriza la reparación después de conocer el valor.');
     if (leerChips(el, 'r_cuenta') === 'Activa sin acceso') extra.push('El equipo tiene una cuenta iCloud o Google activa sin acceso: algunas pruebas no se pueden hacer y el taller no responde por bloqueos de la cuenta.');
-    return [cfg.condiciones_ingreso, ...extra];
+    return [...puntos(cfg.condiciones_ingreso), ...extra, ...puntos(cfg.garantia_condiciones).map((t) => 'Garantía: ' + t)];
   };
 
   const irA = (i) => {

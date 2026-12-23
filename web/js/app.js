@@ -210,8 +210,8 @@ async function vistaAjustes() {
       ${campo('correo', 'Correo', 'email')}
       ${campo('horario', 'Horario', 'text', 'placeholder="Lun a sáb, 9 a. m. a 7 p. m."')}
       <div class="dos">${campo('garantia_dias', 'Garantía (días)', 'number', 'inputmode="numeric" min="0"')}${campo('prefijo', 'Prefijo de orden', 'text', 'maxlength="4" placeholder="Opcional"')}</div>
-      <label class="lbl">Condiciones de garantía<textarea class="campo" name="garantia_condiciones" rows="4">${esc(cfg.garantia_condiciones)}</textarea></label>
-      <label class="lbl">Condiciones de ingreso (las acepta el cliente al firmar)<textarea class="campo" name="condiciones_ingreso" rows="5">${esc(cfg.condiciones_ingreso)}</textarea></label>
+      <label class="lbl">Condiciones de garantía <span class="sec chico">(una línea por punto)</span><textarea class="campo" name="garantia_condiciones" rows="6">${esc(cfg.garantia_condiciones)}</textarea></label>
+      <label class="lbl">Condiciones de ingreso (las acepta el cliente al firmar) <span class="sec chico">(una línea por punto)</span><textarea class="campo" name="condiciones_ingreso" rows="9">${esc(cfg.condiciones_ingreso)}</textarea></label>
       <div class="dos">${campo('dias_recordatorio', 'Recordar listos tras (días)', 'number', 'inputmode="numeric" min="1"')}${campo('dias_abandono', 'No recogido tras (días)', 'number', 'inputmode="numeric" min="1"')}</div>
       <button class="btn">Guardar datos del taller</button>
     </form>

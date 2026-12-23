@@ -6,6 +6,8 @@ import { numeroOrden } from './sync-core.js';
 import { $, $$, esc, toast, hoja, confirmar, comprimir, numero, icono, tiempoRelativo } from './ui.js';
 import { titulo } from './app.js';
 import { abrirMensajeria } from './ordenes.js';
+import { pestanasVentas } from './catalogo.js';
+import * as C from './catalogo-datos.js';
 
 export async function vistaVentas(el) {
   titulo('Ventas');
@@ -15,17 +17,17 @@ export async function vistaVentas(el) {
   const total = delMes.reduce((s, v) => s + (Number(v.precio) || 0), 0);
   const conCosto = delMes.filter((v) => v.costo != null && v.costo !== '');
   const ganancia = conCosto.reduce((s, v) => s + (Number(v.precio) || 0) - Number(v.costo), 0);
-  el.innerHTML = `
+  el.innerHTML = `${pestanasVentas('vendidos')}
     <div class="stats">
       <div class="stat">${delMes.length}<small>Este mes</small></div>
       <div class="stat">${M.pesos(total)}<small>Vendido</small></div>
       <div class="stat">${conCosto.length ? M.pesos(ganancia) : '—'}<small>Ganancia</small></div>
     </div>
-    <a class="btn" href="#/venta/nueva">+ Registrar venta</a>
+    <a class="btn sec" href="#/venta/nueva">+ Registrar venta (celular que no está en el catálogo)</a>
     <div class="lista">${ventas.map((v) => `<a class="tarjeta" href="#/venta/${esc(v.id)}">
       <div class="t-fila"><span class="num">${esc(v.numero)}</span><span>${M.pesos(v.precio)}</span></div>
       <div class="t-titulo">${esc([v.marca, v.modelo, v.capacidad].filter(Boolean).join(' '))}</div>
-      <div class="t-sub">${esc(v.comprador?.nombre || 'Sin comprador')} · ${esc(tiempoRelativo(v.fecha))}</div>
+      <div class="t-sub">${esc(v.comprador?.nombre || 'Sin comprador')} · ${esc(tiempoRelativo(v.fecha))}${v.vendido_por ? ' · ' + esc(v.vendido_por) : ''}</div>
       ${v._sucio ? '<span class="punto-pend"></span>' : ''}</a>`).join('') || '<div class="vacio">Aún no hay ventas registradas.</div>'}</div>`;
 }
 
@@ -33,10 +35,18 @@ export async function vistaVentaForm(el, id) {
   const cfg = await N.config();
   const previa = id ? await db.obtener('ventas', id) : null;
   titulo(previa ? `Editar ${previa.numero}` : 'Nueva venta', true);
-  const v = previa || { comprador: {}, garantia_dias: cfg.garantia_dias, garantia_condiciones: 'Garantía por defectos de funcionamiento. No cubre golpes, pantalla rota, humedad, equipos abiertos por terceros ni bloqueos por cuentas del comprador.', estado_equipo: 'Usado, buen estado' };
+  // vender un celular del catálogo: la venta toma su ficha, precio, costo y garantía (3 meses)
+  const equipoId = !previa && new URLSearchParams(location.hash.split('?')[1] || '').get('equipo');
+  const equipo = equipoId ? await db.obtener('catalogo', equipoId) : null;
+  if (equipo?.estado === 'vendido') { toast('Este celular ya se vendió', 'error'); location.replace('#/catalogo/' + equipo.id); return; }
+  const condiciones = 'Garantía por defectos de funcionamiento. No cubre golpes, pantalla rota, humedad, equipos abiertos por terceros ni bloqueos por cuentas del comprador.';
+  const v = previa || (equipo ? { comprador: {}, garantia_condiciones: condiciones, ...C.aVenta(equipo) }
+    : { comprador: {}, garantia_dias: C.GARANTIA_DIAS, garantia_condiciones: condiciones, estado_equipo: 'Usado, buen estado' });
   const blobs = [];
   const c = (k, t, val, extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" value="${esc(val ?? '')}" ${extra}></label>`;
   el.innerHTML = `<form id="f-v" class="pila" autocomplete="off">
+    ${equipo ? `<a class="cat-item horizontal" href="#/catalogo/${esc(equipo.id)}"><div class="cat-foto" data-portada="${esc(equipo.id)}" data-principal="${esc(equipo.foto_principal || '')}">${icono('ventas')}</div>
+      <div class="cat-info"><small class="sec">Del catálogo · ${esc(equipo.numero || '')}</small><b class="cat-titulo">${esc(C.tituloEquipo(equipo))}</b><small class="sec">${esc(C.subtituloEquipo(equipo))}</small></div></a>` : ''}
     <h2>Equipo</h2>
     <div class="dos">${c('marca', 'Marca', v.marca)}${c('modelo', 'Modelo *', v.modelo, 'required')}</div>
     <div class="dos">${c('color', 'Color', v.color)}${c('capacidad', 'Capacidad', v.capacidad, 'placeholder="128 GB"')}</div>
@@ -60,6 +70,10 @@ export async function vistaVentaForm(el, id) {
     <label class="btn sec">${icono('camara')} Tomar o elegir fotos<input type="file" accept="image/*" multiple hidden id="in-v"></label>
     <div class="barra-accion"><button type="button" class="btn sec" id="v-cancelar">Cancelar</button><button class="btn">Guardar venta</button></div>
   </form>`;
+  if (equipo) {
+    const div = $('[data-portada]', el);
+    N.fotosDe(equipo.id).then(async (fs) => { const fo = fs.find((x) => x.id === equipo.foto_principal) || fs[0]; const b = fo && (await N.imagen(fo.id)); if (b) div.style.backgroundImage = `url("${URL.createObjectURL(b)}")`; });
+  }
   $('#in-v', el).addEventListener('change', async (e) => {
     for (const a of e.target.files) blobs.push(await comprimir(a));
     e.target.value = '';
@@ -79,6 +93,7 @@ export async function vistaVentaForm(el, id) {
     if (!numero(f.precio)) return toast('Escribe el precio', 'error');
     const datos = {
       ...(previa || {}),
+      ...(equipo ? { catalogo_id: v.catalogo_id, catalogo_numero: v.catalogo_numero, ficha: v.ficha } : {}),
       marca: f.marca.trim(), modelo: f.modelo.trim(), color: f.color.trim(), capacidad: f.capacidad.trim(), imei: f.imei.trim(),
       estado_equipo: f.estado_equipo.trim(), precio: numero(f.precio), costo: f.costo ? numero(f.costo) : null,
       garantia_dias: numero(f.garantia_dias), garantia_condiciones: f.garantia_condiciones.trim(),
@@ -91,6 +106,11 @@ export async function vistaVentaForm(el, id) {
       Object.assign(datos, { id: N.id(), numero: numeroOrden(N.estado.dispositivo.letra, n, 'V'), fecha: N.ahora(), vendido_por: N.estado.dispositivo.nombre });
     }
     const g = await N.guardar('ventas', datos);
+    if (equipo) {
+      // el celular sale del catálogo y queda con los datos de la venta
+      const e2 = await db.obtener('catalogo', equipo.id);
+      await N.guardar('catalogo', { ...e2, estado: 'vendido', venta_id: g.id, vendido_en: g.fecha, comprador_nombre: g.comprador?.nombre || '', vendido_por: g.vendido_por || '' });
+    }
     for (const b of blobs) await N.guardarImagen(b, { tabla: 'ventas', id: g.id }, 'entrega');
     toast('Venta guardada', 'ok');
     location.replace('#/venta/' + g.id + (previa ? '' : '?enviar=1'));
@@ -113,10 +133,14 @@ export async function vistaVenta(el, idq) {
         <dt>Precio</dt><dd>${M.pesos(v.precio)}${v.metodo_pago ? ' · ' + esc(v.metodo_pago) : ''}</dd>
         ${v.costo != null && v.costo !== '' ? `<dt>Costo</dt><dd>${M.pesos(v.costo)}</dd><dt>Ganancia</dt><dd>${M.pesos(v.precio - v.costo)}</dd>` : ''}
         <dt>Fecha</dt><dd>${esc(M.fecha(v.fecha))}</dd>
+        ${v.vendido_por ? `<dt>Vendió</dt><dd>${esc(v.vendido_por)}</dd>` : ''}
         <dt>Garantía</dt><dd class="${fin < Date.now() ? 'sec' : 'naranja'}">${Number(v.garantia_dias) || 0} días · ${fin < Date.now() ? 'vencida' : 'hasta ' + esc(M.fecha(fin, false))}</dd>
       </dl>
       ${v.garantia_condiciones ? `<p class="sec chico">${esc(v.garantia_condiciones)}</p>` : ''}
     </div>
+    ${v.catalogo_id ? `<div class="tarjeta-plana"><h3>Ficha del equipo</h3>
+      <dl class="datos">${[['RAM', v.ficha?.ram], ['Procesador', v.ficha?.procesador], ['Sistema', v.ficha?.sistema], ['Pantalla', v.ficha?.pantalla], ['Batería', v.ficha?.bateria], ['Estética', v.ficha?.estetica], ['Incluye', (v.ficha?.accesorios || []).join(', ')]].filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
+      <a class="btn sec chico" href="#/catalogo/${esc(v.catalogo_id)}">Ver ficha completa ${esc(v.catalogo_numero || '')} (fotos e historia)</a></div>` : ''}
     <div class="tarjeta-plana"><h3>Comprador</h3><p>${esc(v.comprador?.nombre || '—')}</p>
       <p class="sec">${[v.comprador?.whatsapp, v.comprador?.correo, v.comprador?.documento && 'C.C. ' + v.comprador.documento].filter(Boolean).map(esc).join(' · ')}</p></div>
     <div class="tarjeta-plana"><h3>Fotos de entrega</h3><div class="fotos">${fotos.map((f) => `<div class="foto" data-fid="${esc(f.id)}"><span class="cargando"></span></div>`).join('') || '<p class="sec">Sin fotos.</p>'}</div></div>

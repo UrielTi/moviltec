@@ -90,6 +90,13 @@ esa etiqueta.
   porcentaje de ganancia, y la ganancia de cada orden descontando sus repuestos.
 - **Avisos**: repuestos apartados por pagar, equipos que pasaron la fecha estimada, demorados y
   listos que no se recogen.
+- **Catálogo de celulares para vender** (menú Ventas): cada equipo con fotos (y foto principal), su ficha
+  completa (marca, modelo, color, almacenamiento, RAM, procesador, sistema operativo, red, IMEI), cómo está
+  (pantalla original o genérica, batería con salud, ciclos y si es original, estética, lo que se probó y lo que
+  incluye) y su historia (cómo llegó, cuándo, qué daño tenía y qué se le hizo). Lleva costo de compra y del
+  arreglo, precio, ganancia y garantía (3 meses por defecto). Se filtra por estado, marca y precio, se ofrece
+  por WhatsApp o «Compartir con fotos», y al venderlo la venta guarda la ficha, el comprador, la fecha, quién
+  vendió y la garantía.
 - **Celulares vendidos**: modelo, IMEI, estado, fotos de entrega, garantía (días y condiciones),
   precio, costo opcional, comprador y mensaje de venta. Muestra el total y la ganancia del mes.
 - **Abonos**, saldo y ganancia por orden.

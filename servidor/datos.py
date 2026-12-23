@@ -22,7 +22,8 @@ import threading
 import time
 from pathlib import Path
 
-TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos")
+TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catalogo")
+ESTADOS_CATALOGO = ("arreglando", "disponible", "reservado", "vendido")
 MODALIDADES = ("contado", "apartado")
 ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
            "demorado", "listo", "entregado", "no_reparable")
@@ -60,6 +61,14 @@ CREATE VIEW IF NOT EXISTS v_ventas AS SELECT id,
   json_extract(datos,'$.imei') AS imei, json_extract(datos,'$.precio') AS precio,
   json_extract(datos,'$.costo') AS costo, json_extract(datos,'$.comprador.nombre') AS comprador,
   json_extract(datos,'$.fecha') AS fecha, actualizado, por FROM registros WHERE tabla='ventas' AND borrado=0;
+CREATE VIEW IF NOT EXISTS v_catalogo AS SELECT id,
+  json_extract(datos,'$.numero') AS numero, json_extract(datos,'$.estado') AS estado,
+  json_extract(datos,'$.marca') AS marca, json_extract(datos,'$.modelo') AS modelo,
+  json_extract(datos,'$.almacenamiento') AS almacenamiento, json_extract(datos,'$.imei') AS imei,
+  json_extract(datos,'$.precio') AS precio, json_extract(datos,'$.costo_compra') AS costo_compra,
+  json_extract(datos,'$.costo_arreglo') AS costo_arreglo, json_extract(datos,'$.recibido_en') AS recibido_en,
+  json_extract(datos,'$.venta_id') AS venta_id, json_extract(datos,'$.vendido_en') AS vendido_en,
+  actualizado, por FROM registros WHERE tabla='catalogo' AND borrado=0;
 CREATE VIEW IF NOT EXISTS v_repuestos AS SELECT id,
   json_extract(datos,'$.orden_id') AS orden_id, json_extract(datos,'$.orden_numero') AS orden_numero,
   json_extract(datos,'$.descripcion') AS descripcion, json_extract(datos,'$.costo') AS costo,
@@ -134,6 +143,19 @@ def validar(tabla: str, datos) -> None:
             raise ErrorDatos("la venta necesita el modelo")
         for c in ("precio", "costo"):
             _num(datos, c)
+    elif tabla == "catalogo":
+        # celular para vender: llega dañado, se arregla y queda en el catálogo con su ficha completa
+        if not str(datos.get("modelo", "")).strip():
+            raise ErrorDatos("el equipo del catálogo necesita el modelo")
+        if datos.get("estado") not in ESTADOS_CATALOGO:
+            raise ErrorDatos("estado del catálogo no válido")
+        for c in ("precio", "costo_compra", "costo_arreglo", "garantia_dias", "recibido_en", "vendido_en"):
+            _num(datos, c)
+        bat = datos.get("bateria")
+        if isinstance(bat, dict) and bat.get("salud") not in (None, ""):
+            _num(bat, "salud")
+            if not 0 <= float(bat["salud"]) <= 100:
+                raise ErrorDatos("la salud de la batería va de 0 a 100 %")
     elif tabla == "repuestos":
         # repuesto comprado o pedido para una reparación (quién lo vendió, dónde, cuánto y cómo se paga)
         if not str(datos.get("descripcion", "")).strip():

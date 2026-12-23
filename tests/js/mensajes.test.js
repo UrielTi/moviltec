@@ -56,7 +56,7 @@ test('mensaje de venta', () => {
     garantia_dias: 90, garantia_condiciones: 'No cubre pantalla rota.', fecha: new Date(2026, 11, 1).getTime(),
     comprador: { nombre: 'Pedro Ruiz', documento: '1012345678' } };
   const t = M.mensajeVenta(v, taller);
-  for (const s of ['Pedro', 'iPhone 12', '351234567890123', '$1.350.000', '90 días', '1 de marzo', 'No cubre pantalla rota', 'Taller Prueba', 'Calle 1']) {
+  for (const s of ['Pedro', 'iPhone 12', '351234567890123', '$1.350.000', '3 meses', '1 de marzo', 'No cubre pantalla rota', 'Taller Prueba', 'Calle 1']) {
     assert.ok(t.includes(s), `falta ${s}`);
   }
 });

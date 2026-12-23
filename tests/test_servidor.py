@@ -392,6 +392,15 @@ class PruebasDatos(unittest.TestCase):
                     validar("repuestos", datos)
                 self.assertIn(palabra, str(ctx.exception))
 
+    def test_validacion_del_catalogo(self):
+        v = validar
+        bien = {"modelo": "iPhone 12", "estado": "disponible", "precio": 1500000, "bateria": {"salud": 86}}
+        v("catalogo", bien)
+        for malo, txt in [({**bien, "modelo": ""}, "modelo"), ({**bien, "estado": "perdido"}, "estado"),
+                          ({**bien, "precio": -1}, "precio"), ({**bien, "bateria": {"salud": 120}}, "batería")]:
+            with self.assertRaises(ErrorDatos, msg=txt):
+                v("catalogo", malo)
+
     def test_letras(self):
         self.assertEqual([letra_para(i) for i in (0, 1, 25, 26, 27, 51, 52)], ["A", "B", "Z", "AA", "AB", "AZ", "BA"])
 

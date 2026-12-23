@@ -7,6 +7,7 @@ import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
+import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
 import { pendientesDePago, pagosAgrupados, filtrarHistorial } from './metricas.js';
 import { vistaCierre, vistaTecnicos, vistaActividad, pestanas, soloFecha, deSoloFecha } from './equipo.js';
@@ -97,14 +98,18 @@ async function router() {
   vista().replaceWith(limpia);
   if (!N.estado.dispositivo) { marcarNav('/x'); return vistaEmparejar(); }
   document.body.classList.remove('sin-nav');
-  marcarNav('/' + (partes[0] || ''));
+  marcarNav('/' + ({ catalogo: 'ventas', venta: 'ventas' }[partes[0]] || partes[0] || ''));
   try {
     if (!partes.length) return await vistaInicio();
     if (partes[0] === 'avisos') return await vistaAvisos();
     if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null, { completo: partes[1] === 'completo' });
     if (partes[0] === 'orden' && partes[2] === 'editar') return await vistaIngreso(vista(), partes[1]);
     if (partes[0] === 'orden') return await vistaOrden(vista(), partes[1], q);
-    if (partes[0] === 'ventas') return await vistaVentas(vista());
+    if (partes[0] === 'ventas' && partes[1] === 'vendidos') return await vistaVentas(vista());
+    if (partes[0] === 'ventas') return await vistaCatalogo(vista());
+    if (partes[0] === 'catalogo' && partes[1] === 'nuevo') return await vistaCatalogoForm(vista(), null);
+    if (partes[0] === 'catalogo' && partes[2] === 'editar') return await vistaCatalogoForm(vista(), partes[1]);
+    if (partes[0] === 'catalogo') return await vistaFichaCatalogo(vista(), partes[1]);
     if (partes[0] === 'venta' && partes[1] === 'nueva') return await vistaVentaForm(vista(), null);
     if (partes[0] === 'venta' && partes[2] === 'editar') return await vistaVentaForm(vista(), partes[1]);
     if (partes[0] === 'venta') return await vistaVenta(vista(), partes[1]);
@@ -265,7 +270,7 @@ async function vistaAjustes() {
   const cfg = await N.config();
   const e = N.estado;
   const rechazados = [];
-  for (const t of ['ordenes', 'ventas', 'eventos', 'fotos', 'repuestos']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
+  for (const t of ['ordenes', 'ventas', 'eventos', 'fotos', 'repuestos', 'catalogo']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
   const campo = (k, t, tipo = 'text', extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" type="${tipo}" value="${esc(cfg[k] ?? '')}" ${extra}></label>`;
   vista().innerHTML = `
     <form id="f-taller" class="tarjeta-plana pila">
@@ -450,7 +455,7 @@ async function arrancar() {
       toast(`${ev.bajados} cambios recibidos del PC`);
       // refresca la pantalla con lo nuevo, salvo si se está llenando un formulario o hay una hoja abierta
       const h = location.hash;
-      if (!/ingreso|editar|nueva|ajustes/.test(h) && !document.querySelector('.hoja-fondo')) router();
+      if (!/ingreso|editar|nuev[ao]|ajustes/.test(h) && !document.querySelector('.hoja-fondo')) router();
     }
   });
   pintarSync();

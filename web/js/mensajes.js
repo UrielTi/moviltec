@@ -266,10 +266,14 @@ export function mensajeVenta(v, taller = {}) {
       `*Equipo:* ${[v.marca, v.modelo, v.color, v.capacidad].filter(Boolean).join(' ')}`,
       v.imei ? `*IMEI:* ${v.imei}` : '',
       v.estado_equipo ? `*Estado:* ${v.estado_equipo}` : '',
+      v.ficha?.ram ? `*RAM:* ${v.ficha.ram}` : '',
+      v.ficha?.procesador ? `*Procesador:* ${v.ficha.procesador}` : '',
+      v.ficha?.sistema ? `*Sistema:* ${v.ficha.sistema}` : '',
+      v.ficha?.accesorios?.length ? `*Incluye:* ${v.ficha.accesorios.join(', ')}` : '',
       `*Precio:* ${pesos(v.precio)}`,
       `*Fecha:* ${fecha(desde, false)}`,
     ].filter(Boolean).join('\n'),
-    dias ? `🛡️ *Garantía:* ${dias} días, hasta el ${fecha(desde + dias * DIA, false)}.${v.garantia_condiciones ? '\n' + v.garantia_condiciones : ''}` : 'Equipo vendido sin garantía.',
+    dias ? `🛡️ *Garantía:* ${dias % 30 === 0 ? `${dias / 30} ${dias === 30 ? 'mes' : 'meses'}` : dias + ' días'}, hasta el ${fecha(desde + dias * DIA, false)}.${v.garantia_condiciones ? '\n' + v.garantia_condiciones : ''}` : 'Equipo vendido sin garantía.',
     bloqueTaller(taller),
   ];
   return l.filter(Boolean).join('\n\n');

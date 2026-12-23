@@ -5,6 +5,7 @@ import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as C from './cripto.js';
 import * as M from './mensajes.js';
+import { mensajeCatalogo } from './catalogo-datos.js';
 import { numeroOrden } from './sync-core.js';
 import { $, $$, esc, toast, hoja, confirmar, pedirTexto, comprimir, tiempoRelativo, aInputFecha, deInputFecha, numero, icono } from './ui.js';
 import { dibujador, mostrar as mostrarPatron } from './patron.js';
@@ -687,24 +688,26 @@ function novedad(o, el) {
 export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', fotosIds = null }) {
   const cfg = await N.config();
   const plat = M.plataforma();
-  const tel = tipo === 'orden' ? registro.cliente?.whatsapp : registro.comprador?.whatsapp;
-  const correo = tipo === 'orden' ? registro.cliente?.correo : registro.comprador?.correo;
-  const generar = (p) => (tipo === 'orden' ? M.mensajeOrden(p, registro, cfg, { texto }) : M.mensajeVenta(registro, cfg));
+  const cat = tipo === 'catalogo';   // ofrecer un celular del catálogo: sin destinatario fijo, WhatsApp deja elegir el contacto
+  const tel = tipo === 'orden' ? registro.cliente?.whatsapp : cat ? '' : registro.comprador?.whatsapp;
+  const correo = tipo === 'orden' ? registro.cliente?.correo : cat ? '' : registro.comprador?.correo;
+  const generar = (p) => (tipo === 'orden' ? M.mensajeOrden(p, registro, cfg, { texto }) : cat ? mensajeCatalogo(registro, cfg) : M.mensajeVenta(registro, cfg));
   const asunto = (p) => (tipo === 'orden' ? M.asuntoOrden(p, registro, cfg) : `${cfg.nombre} · Compra ${registro.numero || ''}`);
   const todas = await N.fotosDe(registro.id);
   const fotos = todas.filter((f) => f.tipo !== 'firma');
-  const marcadas = new Set(fotosIds || (tipo === 'venta' ? fotos.map((f) => f.id) : []));
+  const marcadas = new Set(fotosIds || (tipo !== 'orden' ? fotos.map((f) => f.id) : []));
   const puedeArchivos = !!navigator.canShare && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/jpeg' })], 'x.jpg', { type: 'image/jpeg' })] });
   const preferida = await db.meta('wa_variante', 'auto');
 
   const { el: h } = hoja(`
-    <h3>Mensaje al cliente</h3>
+    <h3>${cat ? 'Ofrecer este celular' : 'Mensaje al cliente'}</h3>
+    ${cat ? '<p class="sec chico">Mándalo a un cliente o súbelo a tus estados. WhatsApp te deja escoger a quién; para que vayan las fotos usa “Compartir con fotos”.</p>' : ''}
     ${tipo === 'orden' ? `<select class="campo" id="m-pl">${Object.entries(M.PLANTILLAS).map(([k, t]) => `<option value="${k}" ${k === plantilla ? 'selected' : ''}>${t}</option>`).join('')}</select>` : ''}
     <textarea class="campo mensaje" id="m-txt" rows="10"></textarea>
     ${fotos.length ? `<p class="sec chico">Fotos para compartir (las fotos no viajan en el enlace de WhatsApp; usa “Compartir con fotos”):</p>
       <div class="fotos selec" id="m-fotos">${fotos.map((f) => `<div class="foto ${marcadas.has(f.id) ? 'on' : ''}" data-fid="${esc(f.id)}"><span class="cargando"></span></div>`).join('')}</div>` : ''}
     <div class="pila">
-      ${tel ? `<div class="fila-botones">
+      ${tel || cat ? `<div class="fila-botones">
         ${plat === 'otro' ? `<button class="btn wa" data-wa="auto">${icono('wa')} WhatsApp</button>`
         : `<button class="btn wa" data-wa="personal">${icono('wa')} WhatsApp</button><button class="btn wa sec" data-wa="business">${icono('wa')} Business</button>`}
       </div>` : '<p class="sec chico">El cliente no tiene WhatsApp registrado.</p>'}
@@ -723,6 +726,7 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
   h.querySelector(`[data-wa="${preferida}"]`)?.classList.remove('sec');
   // Tocar varias veces WhatsApp, Business o correo para el mismo aviso deja un solo evento en el historial.
   const registrar = async (canal) => {
+    if (cat) return;   // ofrecer un celular no deja historial de orden
     const previo = M.mensajeReciente(await N.lista('eventos'), registro.id, plantilla, N.ahora());
     if (previo) {
       const canales = [...new Set([...(previo.canales || [previo.canal]), canal])];

@@ -1,7 +1,7 @@
 // Reglas puras de sincronización (sin navegador): se usan en la app y en las pruebas con Node.
 // Deben coincidir con servidor/datos.py.
 
-export const TABLAS = ['ordenes', 'eventos', 'fotos', 'ventas', 'config', 'repuestos'];
+export const TABLAS = ['ordenes', 'eventos', 'fotos', 'ventas', 'config', 'repuestos', 'catalogo'];
 
 /** true si la versión `a` le gana a `b` (más nueva; en empate, id de dispositivo mayor). */
 export function gana(a, b) {

@@ -384,3 +384,53 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
   .historial-filtros > p { grid-column: 1 / -1; }
 }
 .atajos .chips { flex-wrap: wrap; overflow: visible; }
+/* Catálogo de celulares para vender */
+.catalogo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.catalogo > .vacio { grid-column: 1 / -1; }
+.cat-item { position: relative; display: flex; flex-direction: column; background: var(--sup); border: 1px solid var(--borde); border-radius: var(--r); overflow: hidden; color: var(--texto); text-decoration: none; transition: transform .12s, border-color .12s; }
+.cat-item:active { transform: scale(.98); }
+.cat-foto { aspect-ratio: 1 / 1; background: #0f0f11 center / cover no-repeat; display: grid; place-items: center; color: #3f3f46; }
+.cat-foto .ico { width: 44px; height: 44px; }
+.cat-foto[style*="background-image"] .ico { display: none; }
+.cat-info { padding: 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cat-info .t-fila { gap: 6px; }
+.cat-titulo { font-size: 1rem; line-height: 1.2; }
+.cat-precio { font-size: 1.15rem; font-weight: 800; color: var(--naranja); }
+.cat-precio.grande { font-size: 1.8rem; margin: 4px 0; }
+.cat-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.mini-chip { font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: var(--sup2); border: 1px solid var(--borde); color: var(--sec); }
+.mini-chip.verde { color: var(--verde); }
+.mini-chip.naranja { color: var(--naranja); }
+.cat-item .estado { font-size: .68rem; padding: 2px 8px; }
+.c-disponible { background: rgba(61,220,132,.14); color: var(--verde); }
+.c-arreglando { background: rgba(96,165,250,.14); color: #8ab8ff; }
+.c-reservado { background: rgba(255,122,0,.16); color: var(--naranja); }
+.c-vendido { background: var(--sup2); color: var(--sec); }
+.cat-item.horizontal { flex-direction: row; align-items: center; }
+.cat-item.horizontal .cat-foto { width: 84px; flex: none; }
+.fila-filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* ficha */
+.ficha { display: flex; flex-direction: column; gap: 14px; }
+.galeria { display: flex; flex-direction: column; gap: 8px; }
+.g-grande { aspect-ratio: 1 / 1; max-height: 70vh; border-radius: var(--r); background: #0f0f11; border: 1px solid var(--borde); display: grid; place-items: center; overflow: hidden; color: #3f3f46; cursor: zoom-in; }
+.g-grande img { width: 100%; height: 100%; object-fit: contain; }
+.g-grande .ico { width: 64px; height: 64px; }
+.g-miniaturas { display: flex; gap: 8px; overflow-x: auto; }
+.g-mini { flex: none; width: 64px; height: 64px; border-radius: 10px; border: 2px solid var(--borde); background: #0f0f11 center / cover no-repeat; cursor: pointer; padding: 0; }
+.g-mini.on { border-color: var(--naranja); }
+.ficha-cab { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.ficha-cab h2 { margin: 4px 0 0; font-size: 1.5rem; }
+.ficha-cab .fila-botones { width: 100%; }
+.vendido-caja { border-color: var(--verde); }
+/* formulario */
+.caja-bateria { border: 1px solid var(--borde); border-radius: var(--r); padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--sup); }
+.foto.principal { outline: 3px solid var(--naranja); outline-offset: -3px; }
+.foto .estrella { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #aaa; font-size: 16px; cursor: pointer; }
+.foto.principal .estrella { color: var(--naranja); }
+@media (min-width: 768px) {
+  .catalogo { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .ficha { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+}
+@media (min-width: 1180px) { .catalogo { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (hover: hover) and (pointer: fine) { .cat-item:hover { border-color: #3a3a40; transform: translateY(-2px); } }
+@media (min-width: 768px) { .cat-foto { aspect-ratio: 4 / 3; } }

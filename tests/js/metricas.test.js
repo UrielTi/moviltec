@@ -183,3 +183,50 @@ test('proveedores de siempre: rellena los datos del último registro y detecta l
   const g = pagosAgrupados(pendientesDePago(reps, 0));
   assert.deepEqual(g.map((x) => [x.proveedor, x.total, x.lista.length]), [['Local 204', 150000, 2], ['Local 204', 20000, 1]]);
 });
+
+// ---------- técnicos, actividad y cierre del día ----------
+import { porTecnico, actividad, cierreDia, filtrarHistorial, arregladoEn } from '../../web/js/metricas.js';
+test('cierre del día: quién hizo qué, la plata y lo pendiente', () => {
+  const dia = new Date(2026, 11, 22).getTime(), h = (n) => dia + n * 3600000, ayer = dia - 86400000 + 3600000;
+  const ordenes = [
+    { id: 'o1', numero: 'A-1', estado: 'entregado', recibido_en: ayer, recibido_por: 'Ana', tecnico: 'Luis', listo_en: h(10), entregado_en: h(15), monto: 100000, abono: 100000, invertido: 20000 },
+    { id: 'o2', numero: 'A-2', estado: 'listo', recibido_en: h(9), recibido_por: 'Ana', tecnico: 'Luis', listo_en: h(12), monto: 50000, abono: 10000 },
+    { id: 'o3', numero: 'B-1', estado: 'en_reparacion', recibido_en: h(11), recibido_por: 'Luis', monto: 80000, abono: 0, fecha_estimada: h(13) },
+    { id: 'o4', numero: 'B-2', estado: 'entregado', recibido_en: ayer, entregado_en: h(16), monto: 30000, abono: 0 },   // sin técnico y debe
+    { id: 'o5', numero: 'B-3', estado: 'recibido', recibido_en: h(9), recibido_por: 'Ana', borrado: true },
+  ];
+  const eventos = [
+    { id: 'e1', orden_id: 'o2', tipo: 'pago', pago_monto: 10000, pago_metodo: 'Nequi', fecha: h(9), autor: 'Ana' },
+    { id: 'e2', orden_id: 'o1', tipo: 'estado', estado: 'entregado', pago_monto: 100000, pago_metodo: 'Efectivo', fecha: h(15), autor: 'Ana', texto: 'Entregado' },
+    { id: 'e3', orden_id: 'o3', tipo: 'estado', estado: 'en_reparacion', fecha: h(11), autor: 'Luis', texto: 'En reparación' },
+    { id: 'e4', orden_id: 'o5', tipo: 'estado', estado: 'recibido', fecha: h(9), autor: 'Ana', texto: 'borrada' },
+    { id: 'e5', orden_id: 'o1', tipo: 'pago', pago_monto: 5000, fecha: ayer, autor: 'Ana' },
+  ];
+  const ventas = [{ id: 'v1', numero: 'V-1', modelo: 'A15', precio: 400000, fecha: h(14), vendido_por: 'Luis', metodo_pago: 'Efectivo' }];
+  const repuestos = [{ id: 'r1', orden_id: 'o2', descripcion: 'Pin', costo: 15000, fecha: h(10), modalidad: 'contado', registrado_por: 'Luis' }];
+  const d = { ordenes, eventos, ventas, repuestos };
+  const c = cierreDia(d, dia, dia + 86400000, h(18));
+  assert.deepEqual(c.recibidas.map((o) => o.id), ['o3', 'o2']);
+  assert.deepEqual(c.arregladas.map((o) => o.id), ['o4', 'o2', 'o1']);   // el entregado de una cuenta como arreglado al entregar
+  assert.equal(arregladoEn(ordenes[2]), null);
+  assert.deepEqual(c.entregadas.map((o) => o.id), ['o4', 'o1']);
+  assert.equal(c.cobrado, 110000); assert.equal(c.vendido, 400000); assert.equal(c.entro, 510000);
+  assert.equal(c.gastado, 15000); assert.equal(c.neto, 495000);
+  assert.deepEqual(c.porMetodo, [{ nombre: 'Efectivo', n: 500000 }, { nombre: 'Nequi', n: 10000 }]);
+  assert.equal(c.gananciaEntregados, 80000 + 30000);
+  assert.equal(c.pendiente.enTaller, 1); assert.equal(c.pendiente.atrasadas, 1); assert.equal(c.pendiente.listos, 1);
+  assert.equal(c.pendiente.porCobrar, 40000 + 80000);
+  assert.deepEqual(c.pendiente.deben.map((o) => o.id), ['o4']);
+  const t = Object.fromEntries(porTecnico(d, dia, dia + 86400000).map((x) => [x.nombre, x]));
+  assert.equal(t.Ana.ingresos, 1); assert.equal(t.Ana.cobrado, 110000); assert.equal(t.Ana.entregas, 1); assert.equal(t.Ana.entro, 110000);
+  assert.equal(t.Luis.ingresos, 1); assert.equal(t.Luis.arreglos, 2); assert.equal(t.Luis.vendido, 400000); assert.equal(t.Luis.entro, 400000);
+  assert.equal(t.Luis.ganancia, 80000 + 35000); assert.equal(t.Luis.gastado, 15000);
+  assert.equal(t['Sin técnico'].arreglos, 1);
+  assert.equal(porTecnico(d, dia, dia + 86400000).at(-1).nombre, 'Sin técnico');
+  const a = actividad(d, dia, dia + 86400000);
+  assert.equal(a[0].fecha, h(15)); assert.ok(a.every((x) => x.texto !== 'borrada'));
+  assert.equal(actividad(d, dia, dia + 86400000, 'Luis').length, 2);   // reparación + venta
+  assert.deepEqual(filtrarHistorial(ordenes, { campo: 'entregado_en', desde: dia, hasta: dia + 86400000 }).map((o) => o.id), ['o1', 'o4']);
+  assert.deepEqual(filtrarHistorial(ordenes, { campo: 'entregado_en', desde: dia, hasta: dia + 86400000, tecnico: 'Sin técnico' }).map((o) => o.id), ['o4']);
+  assert.equal(filtrarHistorial(ordenes, { desde: dia - 3 * 86400000, hasta: dia }).length, 0);
+});

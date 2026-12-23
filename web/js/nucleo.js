@@ -26,6 +26,9 @@ export async function cargar() {
   await contarPendientes();
 }
 
+/** Celulares y PC emparejados, como los vio el PC en la última sincronización. */
+export const equipo = () => db.meta('equipo', []);
+
 export const ahora = () => horaCorregida(estado.desfase);
 export const id = () => nuevoId(estado.dispositivo?.letra || 'X');
 
@@ -193,6 +196,7 @@ export async function sincronizar() {
       }
       await db.ponerMeta('desde', d.hasta);
       if (Array.isArray(d.direcciones) && d.direcciones.length) await db.ponerMeta('servidores', d.direcciones);
+      if (Array.isArray(d.equipo)) await db.ponerMeta('equipo', d.equipo);
       const quedan = await contarPendientes();
       if (!d.mas && (quedan === 0 || enviados.length === 0 || vuelta > 3)) break;
     }

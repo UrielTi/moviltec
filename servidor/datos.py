@@ -203,6 +203,22 @@ class Base:
         return [{k: r[k] for k in r.keys() if k != "token_hash"}
                 for r in self.con.execute("SELECT * FROM dispositivos ORDER BY creado")]
 
+    def equipo(self) -> list[dict]:
+        """Dispositivos emparejados para mostrarlos en los celulares (sin token ni IP exacta)."""
+        def red(ip: str | None) -> str:
+            if not ip:
+                return ""
+            if ip in ("127.0.0.1", "::1", "localhost"):
+                return "pc"
+            partes = ip.split(".")
+            if len(partes) == 4 and partes[0] == "100" and partes[1].isdigit() and 64 <= int(partes[1]) <= 127:
+                return "distancia"
+            return "taller"
+        return [{"id": r["id"], "letra": r["letra"], "nombre": r["nombre"], "creado": r["creado"],
+                 "ultimo_sync": r["ultimo_sync"], "red": red(r["ultima_ip"]),
+                 "revocado": bool(r["revocado"]), "total_subidos": r["total_subidos"]}
+                for r in self.con.execute("SELECT * FROM dispositivos ORDER BY creado")]
+
     # ---------- sincronización ----------
     def seq_actual(self) -> int:
         return self.con.execute("SELECT COALESCE(MAX(seq),0) FROM registros").fetchone()[0]

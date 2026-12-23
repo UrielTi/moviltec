@@ -336,3 +336,51 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 .g-items li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; border-top: 1px solid var(--borde); padding-top: 6px; }
 .g-der { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .g-items .btn.chico { min-height: 32px; padding: 0 10px; font-size: .8rem; }
+/* Cierre del día, técnicos y actividad */
+.pestanas { padding: 2px 0; }
+.pestanas .chip { display: inline-flex; align-items: center; text-decoration: none; }
+.banda-dia { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--borde); background: var(--sup); color: var(--texto); text-decoration: none; }
+.banda-dia .ico { color: var(--naranja); flex: none; }
+.banda-dia span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.banda-dia small { color: var(--sec); font-size: .8rem; }
+.banda-dia .flecha { flex: none; font-size: 1.5rem; color: var(--sec); }
+.historial-filtros { display: flex; flex-direction: column; gap: 8px; }
+.historial-filtros[hidden], .fechas[hidden] { display: none; }
+.atajos { gap: 6px; }
+.atajos .chip { min-height: 34px; padding: 0 12px; font-size: .8rem; }
+.tecnico { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dispositivos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.dispositivos li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--borde); }
+.dispositivos li:last-child { border-bottom: 0; }
+.dispositivos li.apagado { opacity: .55; }
+.d-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.d-info small { font-size: .8rem; }
+.punto { flex: none; width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; background: #52525b; }
+.punto.ok { background: var(--verde); box-shadow: 0 0 0 4px rgba(34,197,94,.18); }
+.punto.pend { background: var(--naranja); }
+.tabla-scroll { overflow-x: auto; margin: 0 -4px; }
+.tabla { width: 100%; border-collapse: collapse; font-size: .85rem; white-space: nowrap; }
+.tabla th, .tabla td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--borde); }
+.tabla th:first-child, .tabla thead th:first-child { text-align: left; }
+.tabla thead th { color: var(--sec); font-weight: 600; font-size: .75rem; }
+.enlace { background: none; border: 0; padding: 0; color: var(--naranja); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.actividad { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.a-dia { font-size: .75rem; color: var(--sec); text-transform: uppercase; letter-spacing: .04em; padding: 12px 0 4px; }
+.a-item { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--borde); font-size: .9rem; }
+.a-hora { flex: none; width: 4.6em; color: var(--sec); font-size: .8rem; padding-top: 2px; }
+.a-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.a-txt a { color: var(--texto); text-decoration: none; }
+.a-txt small { font-size: .78rem; }
+.navega-dia { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+.navega-dia .btn { text-decoration: none; }
+.btn.desactivado { opacity: .4; pointer-events: none; }
+.stats.cuatro { grid-template-columns: repeat(2, 1fr); }
+.stats.cuatro .stat { font-size: 1.3rem; }
+.dl-link a, .datos dd a { color: inherit; }
+@media (min-width: 768px) {
+  .stats.cuatro { grid-template-columns: repeat(4, 1fr); }
+  .tabla { font-size: .95rem; }
+  .historial-filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .historial-filtros > p { grid-column: 1 / -1; }
+}
+.atajos .chips { flex-wrap: wrap; overflow: visible; }

@@ -132,6 +132,20 @@ class PruebasServidor(unittest.TestCase):
         self.est.base.revocar(c.disp["id"])
         self.assertEqual(c.pedir("POST", "/api/sync", {"desde": 0, "cambios": []})[0], 401)
 
+    def test_celulares_ven_a_los_demas_sin_tokens(self):
+        a, b = self.nuevo_celular("Celular de Luis"), self.nuevo_celular("Celular de Ana")
+        b.sincronizar()
+        d = a.sincronizar()
+        eq = {x["nombre"]: x for x in d["equipo"]}
+        self.assertIn("Celular de Ana", eq)
+        ana = eq["Celular de Ana"]
+        self.assertTrue(ana["ultimo_sync"])
+        self.assertEqual(ana["red"], "pc")          # en la prueba se conecta desde 127.0.0.1
+        self.assertFalse(ana["revocado"])
+        for x in d["equipo"]:
+            self.assertNotIn("token_hash", x)
+            self.assertNotIn("ultima_ip", x)
+
     # ---------- sincronización ----------
     def test_trabajo_sin_conexion_y_sincroniza_en_dos_direcciones(self):
         a, b = self.nuevo_celular("Mostrador"), self.nuevo_celular("Técnico")

@@ -380,6 +380,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <span class="estado grande e-${esc(o.estado)}">${esc(M.ESTADOS[o.estado])}</span>
       ${o.estado === 'demorado' && o.motivo_demora ? `<p class="sec">Motivo: ${esc(o.motivo_demora)}</p>` : ''}
       <p class="${atrasada ? 'rojo' : 'sec'}">${icono('reloj')} ${o.fecha_estimada ? (atrasada ? 'Atrasado: era para ' : 'Entrega estimada: ') + esc(M.fecha(o.fecha_estimada)) : 'Sin fecha estimada'}</p>
+      <p class="sec tecnico">${icono('tecnico', 'mini')} Técnico: <b class="${o.tecnico ? '' : 'naranja'}">${esc(o.tecnico || 'sin asignar')}</b> <button type="button" class="btn sec chico" id="b-tecnico">${o.tecnico ? 'Cambiar' : 'Asignar'}</button></p>
       ${o.tipo && o.tipo !== 'reparacion' ? `<p class="etiqueta">${esc(TIPOS.find((t) => t[0] === o.tipo)?.[1] || o.tipo)}${o.orden_anterior ? ' · Orden anterior ' + esc(o.orden_anterior) : ''}</p>` : ''}
     </div>
     <div class="fila-botones">
@@ -460,6 +461,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   activarLista($('#o-reps', el), () => vistaOrden(el, id));
   $('#b-repuesto', el).addEventListener('click', async () => { if (await formRepuesto({ orden: o })) vistaOrden(el, id); });
   $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
+  $('#b-tecnico', el).addEventListener('click', async () => { if (await elegirTecnico(o)) vistaOrden(el, id); });
   $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
   $('#b-entregar', el)?.addEventListener('click', () => entregar(o, () => vistaOrden(el, id)));
   $('#b-novedad', el).addEventListener('click', () => novedad(o, el));
@@ -519,6 +521,40 @@ function cambiarEstado(o, el) {
   });
 }
 
+/** Nombres de técnicos conocidos: los celulares emparejados y los que ya aparecen en las órdenes. */
+export async function tecnicosConocidos() {
+  const nombres = new Set((await N.equipo()).filter((d) => !d.revocado).map((d) => d.nombre));
+  for (const o of await N.lista('ordenes')) for (const n of [o.tecnico, o.recibido_por]) if (n) nombres.add(n);
+  if (N.estado.dispositivo?.nombre) nombres.add(N.estado.dispositivo.nombre);
+  return [...nombres].sort((a, b) => a.localeCompare(b));
+}
+
+/** Hoja para decir qué técnico arregla el equipo. Devuelve true si cambió. */
+export async function elegirTecnico(o) {
+  const nombres = await tecnicosConocidos();
+  return new Promise((ok) => {
+    let listo = false;
+    const { el, cerrar } = hoja(`<h3>¿Quién arregla este equipo?</h3>
+      <p class="sec chico">${esc(o.numero)} · ${esc([o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' '))}</p>
+      <div class="chips envolver">${nombres.map((n) => `<button type="button" class="chip ${n === o.tecnico ? 'on' : ''}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+      <form class="pila"><label class="lbl">U otro nombre<input class="campo" name="n" value="${esc(o.tecnico || '')}" maxlength="40" placeholder="Nombre del técnico"></label>
+      <button class="btn">Guardar técnico</button></form>`, { alCerrar: () => { if (!listo) ok(false); } });
+    const f = $('form', el);
+    el.addEventListener('click', (e) => { const c = e.target.closest('[data-n]'); if (c) { f.n.value = c.dataset.n; f.requestSubmit(); } });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const n = f.n.value.trim();
+      listo = true; cerrar();
+      const actual = await db.obtener('ordenes', o.id);
+      if (!n || n === actual.tecnico) return ok(false);
+      await N.guardar('ordenes', { ...actual, tecnico: n });
+      await N.guardar('eventos', { orden_id: o.id, tipo: 'tecnico', texto: `Técnico: ${n}`, fecha: N.ahora(), autor: N.estado.dispositivo?.nombre });
+      toast(`Técnico: ${n}`, 'ok');
+      ok(true);
+    });
+  });
+}
+
 async function ponerEstado(o, estado, el) {
   if (estado === 'entregado') return entregar(o, () => vistaOrden(el, o.id));
   const actual = await db.obtener('ordenes', o.id);
@@ -534,6 +570,8 @@ async function ponerEstado(o, estado, el) {
     texto += motivo ? `: ${motivo.trim()}` : '';
   }
   if (estado === 'listo') cambios.listo_en = N.ahora();
+  // quien lo pone en reparación o lo deja listo queda como el técnico (se puede cambiar)
+  if (['en_reparacion', 'listo'].includes(estado) && !actual.tecnico) cambios.tecnico = N.estado.dispositivo.nombre;
   if (estado === 'no_reparable') cambios.entregado_en = N.ahora();
   await N.guardar('ordenes', { ...actual, ...cambios });
   await N.guardar('eventos', { orden_id: o.id, tipo: 'estado', estado, texto, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });

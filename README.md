@@ -93,6 +93,14 @@ esa etiqueta.
 - **Celulares vendidos**: modelo, IMEI, estado, fotos de entrega, garantía (días y condiciones),
   precio, costo opcional, comprador y mensaje de venta. Muestra el total y la ganancia del mes.
 - **Abonos**, saldo y ganancia por orden.
+- **Técnico de cada arreglo**: queda quien lo pone en reparación o lo deja listo, y se puede cambiar.
+- **Métricas** con pestañas, iguales en el celular, la laptop y el PC:
+  - *Cierre del día*: lo que ingresó, se arregló, se entregó y se vendió; la plata del día (por forma
+    de pago, menos lo gastado en repuestos), quién hizo qué y lo pendiente. Se puede ver cualquier día anterior;
+  - *Técnicos*: celulares conectados (ahora, en el Wi-Fi o a distancia) con lo último que hizo cada
+    uno, y por técnico: ingresos, arreglos, entregas, cobrado, ventas, plata que hizo entrar y ganancia;
+  - *Actividad*: registro de todo lo que se hizo, por fechas y por quién.
+- **Historial por fechas**: en Inicio, Entregados y Todos se filtran por días y por técnico.
 - **Datos del taller** configurables: nombre, teléfonos, dirección, horario, garantía, condiciones
   y días para los avisos.
 - **Panel del PC**: QR y código para emparejar, celulares emparejados (con opción de

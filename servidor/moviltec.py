@@ -32,7 +32,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -328,6 +328,7 @@ def crear_manejador(est: Estado):
                     r = est.base.sincronizar(disp, int(d.get("desde") or 0), d.get("cambios") or [],
                                              self.client_address[0])
                     r["direcciones"] = est.direcciones()
+                    r["equipo"] = est.base.equipo()
                     return self._json(200, r)
                 return self._json(404, {"error": "No encontrado"})
             except ErrorDatos as e:

@@ -225,3 +225,108 @@ export function pagosAgrupados(pendientes) {
   }
   return [...m.values()].sort((a, b) => a.fecha_pago - b.fecha_pago);
 }
+
+// ====================== TÉCNICOS, ACTIVIDAD Y CIERRE DEL DÍA ======================
+// Cada celular está emparejado con el nombre de su técnico: ese nombre queda en lo que hace
+// (recibido_por, autor de los eventos, vendido_por, registrado_por) y en `tecnico` de la orden.
+
+const SIN = 'Sin técnico';
+const ESTADOS_CERRADOS = ['entregado', 'no_reparable'];
+
+/** Cuándo quedó arreglado un equipo (listo para recoger o, si se entregó de una, al entregar). */
+export const arregladoEn = (o) => (['listo', 'entregado'].includes(o.estado) ? (o.listo_en || (o.estado === 'entregado' ? o.entregado_en : null)) : null);
+
+/** Lo que pasó en el taller, del más nuevo al más viejo: historial de órdenes, ventas y repuestos sin orden. */
+export function actividad({ ordenes = [], eventos = [], ventas = [], repuestos = [] }, desde = 0, hasta = Infinity, autor = null) {
+  const en = (t) => t >= desde && t < hasta;
+  const porId = new Map(ordenes.map((o) => [o.id, o]));
+  const lista = [];
+  for (const e of eventos) {
+    if (e.borrado || !en(e.fecha)) continue;
+    const o = porId.get(e.orden_id);
+    if (o?.borrado) continue;
+    lista.push({ fecha: e.fecha, autor: e.autor || '', tipo: e.tipo, texto: e.texto || '', orden_id: e.orden_id, numero: o?.numero || '', cliente: o?.cliente?.nombre || '', monto: Number(e.pago_monto) || 0 });
+  }
+  for (const v of vivos(ventas)) if (en(v.fecha)) lista.push({ fecha: v.fecha, autor: v.vendido_por || '', tipo: 'venta', texto: `Vendió ${v.modelo || 'un celular'} · ${v.precio ? '$' + Number(v.precio).toLocaleString('es-CO') : ''}`.trim(), venta_id: v.id, numero: v.numero || '', monto: Number(v.precio) || 0 });
+  for (const r of vivos(repuestos)) if (!r.orden_id && en(r.fecha)) lista.push({ fecha: r.fecha, autor: r.registrado_por || '', tipo: 'repuesto', texto: `Repuesto para el taller: ${r.descripcion}`, numero: '', monto: 0 });
+  return lista.filter((x) => !autor || x.autor === autor).sort((a, b) => b.fecha - a.fecha);
+}
+
+/** Cuánto hizo cada técnico (celular) en el periodo [desde, hasta). */
+export function porTecnico(datos, desde, hasta) {
+  const { ordenes = [], eventos = [], ventas = [], repuestos = [] } = datos;
+  const en = (t) => t >= desde && t < hasta;
+  const m = new Map();
+  const de = (n) => {
+    const k = n || SIN;
+    if (!m.has(k)) m.set(k, { nombre: k, ingresos: 0, arreglos: 0, entregas: 0, cobrado: 0, ventas: 0, vendido: 0, repuestos: 0, gastado: 0, ganancia: 0, acciones: 0 });
+    return m.get(k);
+  };
+  const vivas = vivos(ordenes);
+  for (const o of vivas) {
+    if (en(o.recibido_en)) de(o.recibido_por).ingresos++;
+    const a = arregladoEn(o);
+    if (a && en(a)) { const t = de(o.tecnico); t.arreglos++; t.ganancia += margenOrden(o, repuestos).ganancia; }
+  }
+  const ids = new Set(vivas.map((o) => o.id));
+  for (const e of eventos) {
+    if (e.borrado || !en(e.fecha) || !ids.has(e.orden_id)) continue;
+    const t = de(e.autor);
+    t.acciones++;
+    if (e.tipo === 'estado' && e.estado === 'entregado') t.entregas++;
+    if (Number(e.pago_monto) > 0) t.cobrado += Number(e.pago_monto);
+  }
+  for (const v of vivos(ventas)) if (en(v.fecha)) { const t = de(v.vendido_por); t.ventas++; t.vendido += Number(v.precio) || 0; t.acciones++; }
+  for (const r of vivos(repuestos)) if (en(r.fecha)) { const t = de(r.registrado_por); t.repuestos++; t.gastado += costo(r); }
+  return [...m.values()].map((t) => ({ ...t, entro: t.cobrado + t.vendido }))
+    .sort((a, b) => (a.nombre === SIN) - (b.nombre === SIN) || b.entro - a.entro || b.arreglos - a.arreglos || a.nombre.localeCompare(b.nombre));
+}
+
+/** Todo lo de un día [desde, hasta) y lo que queda pendiente en el taller. */
+export function cierreDia(datos, desde, hasta, ahora = Date.now()) {
+  const { ordenes = [], eventos = [], ventas = [], repuestos = [] } = datos;
+  const en = (t) => t >= desde && t < hasta;
+  const vivas = vivos(ordenes);
+  const porId = new Map(vivas.map((o) => [o.id, o]));
+  const lp = pagos(eventos).filter((p) => en(p.fecha) && porId.has(p.orden_id)).map((p) => ({ ...p, orden: porId.get(p.orden_id) }));
+  const vs = vivos(ventas).filter((v) => en(v.fecha)).sort((a, b) => b.fecha - a.fecha);
+  const reps = vivos(repuestos).filter((r) => en(r.fecha)).sort((a, b) => b.fecha - a.fecha);
+  const recibidas = vivas.filter((o) => en(o.recibido_en)).sort((a, b) => b.recibido_en - a.recibido_en);
+  const arregladas = vivas.filter((o) => { const a = arregladoEn(o); return a && en(a); }).sort((a, b) => arregladoEn(b) - arregladoEn(a));
+  const entregadas = vivas.filter((o) => o.estado === 'entregado' && en(o.entregado_en)).sort((a, b) => b.entregado_en - a.entregado_en);
+  const cobrado = lp.reduce((s, p) => s + p.monto, 0);
+  const vendido = vs.reduce((s, v) => s + (Number(v.precio) || 0), 0);
+  const gastado = reps.reduce((s, r) => s + costo(r), 0);
+  const abiertas = vivas.filter((o) => !ESTADOS_CERRADOS.includes(o.estado));
+  const porEstado = contar(abiertas.map((o) => [o.estado, 1]));
+  const pend = pendientesDePago(repuestos, ahora);
+  return {
+    recibidas, arregladas, entregadas, ventas: vs, repuestos: reps, pagos: lp.sort((a, b) => b.fecha - a.fecha),
+    cobrado, vendido, entro: cobrado + vendido, gastado, neto: cobrado + vendido - gastado,
+    porMetodo: contar([...lp.map((p) => [p.metodo, p.monto]), ...vs.map((v) => [v.metodo_pago || 'Efectivo', Number(v.precio) || 0])]),
+    gananciaEntregados: entregadas.reduce((s, o) => s + margenOrden(o, repuestos).ganancia, 0),
+    tecnicos: porTecnico(datos, desde, hasta),
+    pendiente: {
+      enTaller: abiertas.filter((o) => o.estado !== 'listo').length,
+      porEstado,
+      atrasadas: abiertas.filter((o) => o.estado !== 'listo' && o.fecha_estimada && o.fecha_estimada < ahora).length,
+      listos: vivas.filter((o) => o.estado === 'listo').length,
+      porCobrar: abiertas.reduce((s, o) => s + Math.max(0, (Number(o.monto) || 0) - (Number(o.abono) || 0)), 0),
+      deben: vivas.filter((o) => o.estado === 'entregado' && (Number(o.monto) || 0) > (Number(o.abono) || 0)),
+      repuestosPorPagar: pend.reduce((s, r) => s + costo(r), 0),
+      repuestosN: pend.length,
+    },
+  };
+}
+
+/** Órdenes del historial filtradas por fechas (inclusive, por día) y técnico. */
+export function filtrarHistorial(ordenes, { campo = 'entregado_en', desde = null, hasta = null, tecnico = '' } = {}) {
+  return ordenes.filter((o) => {
+    const t = campo === 'arreglado' ? arregladoEn(o) : o[campo];
+    if ((desde != null || hasta != null) && !t) return false;
+    if (desde != null && t < desde) return false;
+    if (hasta != null && t >= hasta) return false;
+    if (tecnico && (o.tecnico || SIN) !== tecnico) return false;
+    return true;
+  });
+}

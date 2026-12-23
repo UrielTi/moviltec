@@ -8,7 +8,9 @@ import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
-import { pendientesDePago, pagosAgrupados } from './metricas.js';
+import { pendientesDePago, pagosAgrupados, filtrarHistorial } from './metricas.js';
+import { vistaCierre, vistaTecnicos, vistaActividad, pestanas, soloFecha, deSoloFecha } from './equipo.js';
+import { tecnicosConocidos } from './ordenes.js';
 
 const vista = () => $('#vista');
 
@@ -107,6 +109,9 @@ async function router() {
     if (partes[0] === 'venta' && partes[2] === 'editar') return await vistaVentaForm(vista(), partes[1]);
     if (partes[0] === 'venta') return await vistaVenta(vista(), partes[1]);
     if (partes[0] === 'ajustes') return await vistaAjustes();
+    if (partes[0] === 'metricas' && partes[1] === 'dia') return await vistaCierre(vista(), q);
+    if (partes[0] === 'metricas' && partes[1] === 'tecnicos') return await vistaTecnicos(vista());
+    if (partes[0] === 'metricas' && partes[1] === 'actividad') return await vistaActividad(vista());
     if (partes[0] === 'metricas') return await vistaMetricas();
     if (partes[0] === 'repuestos') return await vistaRepuestos(vista());
     location.hash = '#/';
@@ -118,6 +123,7 @@ async function router() {
 
 // ---------- inicio ----------
 let filtro = 'activos', busqueda = '';
+const hist = { desde: '', hasta: '', tecnico: '' };   // filtros del historial (entregados / todos)
 async function vistaInicio() {
   titulo(((await N.config()).nombre) || 'Moviltec');
   const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
@@ -133,9 +139,17 @@ async function vistaInicio() {
       <a href="#/avisos" class="stat ${av.atrasadas.length ? 'alerta' : ''}">${av.atrasadas.length}<small>Atrasados</small></a>
       <a href="#/" data-f="listos" class="stat">${listos}<small>Listos</small></a>
     </div>
+    <a class="banda-dia" href="#/metricas/dia">${icono('reloj')} <span><b>Cierre de hoy</b><small>Lo que se hizo hoy, quién lo hizo, la plata y lo pendiente</small></span><span class="flecha">›</span></a>
     <label class="buscar">${icono('buscar')}<input id="q" type="search" placeholder="Buscar cliente, orden, IMEI, modelo" value="${esc(busqueda)}"></label>
     <div class="chips" id="filtros">
       ${[['activos', 'En taller'], ['listos', 'Listos'], ['entregados', 'Entregados'], ['todos', 'Todos']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
+    </div>
+    <div id="hist" class="historial-filtros" hidden>
+      <div class="dos"><label class="lbl">Desde<input class="campo" type="date" id="h-desde" value="${esc(hist.desde)}"></label>
+      <label class="lbl">Hasta<input class="campo" type="date" id="h-hasta" value="${esc(hist.hasta)}"></label></div>
+      <div class="dos"><label class="lbl">Técnico<select class="campo" id="h-tec"><option value="">Todos</option>${(await tecnicosConocidos()).concat('Sin técnico').map((n) => `<option ${n === hist.tecnico ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <div class="lbl atajos"><span>Atajos</span><div class="chips"><button class="chip" data-h="hoy">Hoy</button><button class="chip" data-h="ayer">Ayer</button><button class="chip" data-h="7">7 días</button><button class="chip" data-h="mes">Este mes</button><button class="chip" data-h="">Quitar</button></div></div></div>
+      <p class="sec chico" id="h-res"></p>
     </div>
     <div id="lista" class="lista"></div>`;
   const pintar = () => {
@@ -150,6 +164,20 @@ async function vistaInicio() {
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
     if (filtro === 'activos') fl.sort((a, b) => (b.estado === 'listo') - (a.estado === 'listo'));   // los listos para entregar, arriba
+    // historial: por fecha de entrega (entregados) o de ingreso (todos), y por técnico
+    const conHist = filtro === 'entregados' || filtro === 'todos';
+    $('#hist').hidden = !conHist;
+    if (conHist) {
+      const campo = filtro === 'entregados' ? 'entregado_en' : 'recibido_en';
+      const d = deSoloFecha(hist.desde), h = deSoloFecha(hist.hasta);
+      const filtradas = filtrarHistorial(fl, { campo, desde: d, hasta: h != null ? h + 86400000 : null, tecnico: hist.tecnico });
+      fl.length = 0; fl.push(...filtradas);
+      if (filtro === 'entregados') fl.sort((a, b) => (b.entregado_en || 0) - (a.entregado_en || 0));
+      const total = fl.reduce((s, o) => s + (Number(o.monto) || 0), 0);
+      $('#h-res').textContent = (d || h || hist.tecnico)
+        ? `${fl.length} ${filtro === 'entregados' ? 'entregados' : 'equipos'}${hist.tecnico ? ' de ' + hist.tecnico : ''} · ${pesos(total)} en valor de arreglos.`
+        : `Elige fechas para revisar ${filtro === 'entregados' ? 'lo entregado' : 'lo que ingresó'} en días anteriores.`;
+    }
     $('#lista').innerHTML = fl.length ? fl.map((o) => (o.estado === 'listo'
       ? `<div class="aviso">${tarjetaOrden(o, atr.has(o.id))}<button class="btn chico" data-entregar="${esc(o.id)}">Entregar y registrar pago</button></div>`
       : tarjetaOrden(o, atr.has(o.id)))).join('')
@@ -157,6 +185,26 @@ async function vistaInicio() {
   };
   pintar();
   $('#q').addEventListener('input', (e) => { busqueda = e.target.value; pintar(); });
+  $('#hist').addEventListener('change', (e) => {
+    if (e.target.id === 'h-desde') hist.desde = e.target.value;
+    if (e.target.id === 'h-hasta') hist.hasta = e.target.value;
+    if (e.target.id === 'h-tec') hist.tecnico = e.target.value;
+    pintar();
+  });
+  $('#hist').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-h]');
+    if (!b) return;
+    const hoy = new Date(N.ahora()); hoy.setHours(0, 0, 0, 0);
+    const dias = (n) => soloFecha(hoy.getTime() + n * 86400000);
+    const k = b.dataset.h;
+    if (k === '') { hist.desde = hist.hasta = ''; hist.tecnico = ''; $('#h-tec').value = ''; }
+    else if (k === 'hoy') { hist.desde = hist.hasta = dias(0); }
+    else if (k === 'ayer') { hist.desde = hist.hasta = dias(-1); }
+    else if (k === '7') { hist.desde = dias(-6); hist.hasta = dias(0); }
+    else if (k === 'mes') { hist.desde = soloFecha(new Date(hoy.getFullYear(), hoy.getMonth(), 1).getTime()); hist.hasta = dias(0); }
+    $('#h-desde').value = hist.desde; $('#h-hasta').value = hist.hasta;
+    pintar();
+  });
   vista().addEventListener('click', async (e) => {
     const en = e.target.closest('[data-entregar]');
     if (en) return entregar(await db.obtener('ordenes', en.dataset.entregar), () => router());
@@ -174,6 +222,7 @@ export function tarjetaOrden(o, atrasada = false) {
     <div class="t-fila"><span class="num">${esc(o.numero)}</span><span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span></div>
     <div class="t-titulo">${esc(o.cliente?.nombre)}</div>
     <div class="t-sub">${esc(eq)}${o.falla ? ' · ' + esc(o.falla.slice(0, 60)) : ''}</div>
+    ${o.tecnico ? `<div class="t-sub">${icono('tecnico', 'mini')} ${esc(o.tecnico)}</div>` : ''}
     <div class="t-fila t-pie"><span class="${atrasada ? 'rojo' : ''}">${icono('reloj')} ${esc(fechaTxt)}</span>${o.monto ? `<span>${pesos(o.monto)}</span>` : ''}</div>
     ${o._sucio ? '<span class="punto-pend" title="Por subir al PC"></span>' : ''}${o._rechazo ? `<div class="rojo t-sub">El PC rechazó: ${esc(o._rechazo)}</div>` : ''}
   </a>`;
@@ -311,7 +360,7 @@ async function vistaMetricas() {
         ${r.pagos.length ? `<ul class="pagos">${r.pagos.map((p) => `<li><a href="#/orden/${esc(p.orden_id)}"><span><b>${esc(p.orden.numero)}</b> · ${esc(p.orden.cliente?.nombre)}<small>${esc(fecha(p.fecha))} · ${esc(p.metodo)}</small></span><b>${esc(pesos(p.monto))}</b></a></li>`).join('')}</ul>` : '<p class="sec">Sin pagos todavía.</p>'}
       </div>`;
   };
-  vista().innerHTML = `<div class="chips" id="periodos">${PERIODOS.map(([k, t]) => `<button class="chip ${periodoMetricas === k ? 'on' : ''}" data-p="${k}">${t}</button>`).join('')}</div><div id="met" class="pila"></div>`;
+  vista().innerHTML = `${pestanas('')}<div class="chips" id="periodos">${PERIODOS.map(([k, t]) => `<button class="chip ${periodoMetricas === k ? 'on' : ''}" data-p="${k}">${t}</button>`).join('')}</div><div id="met" class="pila"></div>`;
   pintar();
   $('#periodos').addEventListener('click', (e) => {
     const b = e.target.closest('[data-p]');

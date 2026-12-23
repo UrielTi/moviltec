@@ -53,7 +53,7 @@ test('resumen del día: ingresados, daños, cobrado por forma de pago y lo que f
   assert.equal(r.pagos[0].id, 'e2', 'el pago más reciente primero');
   assert.equal(r.ganancia, 120000);
   assert.equal(r.porCobrar, 100000 + 60000);
-  assert.deepEqual(r.ventas, { n: 1, total: 900000 });
+  assert.deepEqual(r.ventas, { n: 1, total: 900000, porMetodo: [{ nombre: 'Efectivo', n: 900000 }] });
 });
 
 test('cada estado tiene su mensaje opcional', () => {

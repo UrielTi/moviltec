@@ -97,7 +97,7 @@ async function router() {
   try {
     if (!partes.length) return await vistaInicio();
     if (partes[0] === 'avisos') return await vistaAvisos();
-    if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null);
+    if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null, { completo: partes[1] === 'completo' });
     if (partes[0] === 'orden' && partes[2] === 'editar') return await vistaIngreso(vista(), partes[1]);
     if (partes[0] === 'orden') return await vistaOrden(vista(), partes[1], q);
     if (partes[0] === 'ventas') return await vistaVentas(vista());
@@ -291,7 +291,7 @@ async function vistaMetricas() {
         ${r.porMetodo.length ? `<ul class="barras">${barras(r.porMetodo, maxM, pesos)}</ul>` : '<p class="sec">No hay pagos en este periodo.</p>'}
         <dl class="datos">
           ${r.conCosto ? `<dt>Ganancia de lo entregado</dt><dd>${esc(pesos(r.ganancia))}</dd>` : ''}
-          ${r.ventas.n ? `<dt>Celulares vendidos</dt><dd>${r.ventas.n} · ${esc(pesos(r.ventas.total))}</dd>` : ''}
+          ${r.ventas.n ? `<dt>Celulares vendidos</dt><dd>${r.ventas.n} · ${esc(pesos(r.ventas.total))}</dd>${r.ventas.porMetodo.map((m) => `<dt class="sec">· ${esc(m.nombre)}</dt><dd>${esc(pesos(m.n))}</dd>`).join('')}` : ''}
           <dt>Por cobrar (equipos en taller)</dt><dd class="naranja">${esc(pesos(r.porCobrar))}</dd>
         </dl>
       </div>
@@ -343,7 +343,8 @@ function vistaEmparejar() {
   const params = new URLSearchParams(location.search);
   const codigo = params.get('emparejar') || '';
   const esPC = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-  const ios = /iphone|ipad/i.test(navigator.userAgent);
+  // el iPad se presenta como Mac: se reconoce por la pantalla táctil
+  const ios = /iphone|ipad/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   vista().innerHTML = `
     <div class="bienvenida">
       <div class="logo-grande">${logoSVG()}</div>
@@ -355,7 +356,7 @@ function vistaEmparejar() {
         <label class="lbl">Nombre de este ${esPC ? 'equipo' : 'celular'}<input class="campo" name="nombre" placeholder="${esPC ? 'PC del mostrador' : 'Celular de Ana'}" maxlength="40"></label>
         <button class="btn">Emparejar</button>
       </form>
-      ${ios && !navigator.standalone ? '<p class="sec chico">En iPhone: toca <b>Compartir → Agregar a inicio</b>, abre Moviltec desde el ícono y escribe aquí el código. Así la app queda instalada y funciona sin conexión.</p>' : ''}
+      ${ios && !navigator.standalone ? '<p class="sec chico">En iPhone: toca <b>Compartir → Agregar a inicio</b> (en iPad, el ícono de compartir está arriba a la derecha), abre Moviltec desde el ícono y escribe aquí el código. Así la app queda instalada y funciona sin conexión.</p>' : ''}
     </div>`;
   $('#f-emp').addEventListener('submit', async (ev) => {
     ev.preventDefault();

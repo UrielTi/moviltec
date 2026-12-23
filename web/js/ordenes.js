@@ -53,10 +53,13 @@ function activarChips(raiz) {
 }
 
 // ====================== INGRESO / EDICIÓN ======================
-export async function vistaIngreso(el, idOrden) {
+export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
   const cfg = await N.config();
   const previa = idOrden ? await db.obtener('ordenes', idOrden) : null;
-  titulo(previa ? `Editar ${previa.numero}` : 'Nuevo ingreso', true);
+  // Rápido: una sola pantalla con lo esencial (nombre, equipo, falla, clave, valor). El resto se
+  // agrega después con "Editar datos" o desde el ingreso completo.
+  const rapido = !previa && !completo;
+  titulo(previa ? `Editar ${previa.numero}` : rapido ? 'Ingreso rápido' : 'Ingreso completo', true);
   const o = previa ? structuredClone(previa) : {
     tipo: 'reparacion', cliente: {}, equipo: {}, recepcion: {}, accesorios: [], desbloqueo: { tipo: 'ninguno' },
     estado: 'recibido', garantia_dias: cfg.garantia_dias, fotos_nuevas: [],
@@ -68,31 +71,32 @@ export async function vistaIngreso(el, idOrden) {
   const pasos = previa ? PASOS.slice(0, 5) : PASOS;
   let firma = null;
 
-  el.innerHTML = `<div class="pasos" id="pasos">${pasos.map((p, i) => `<span data-i="${i}">${i + 1}. ${p}</span>`).join('')}</div>
-    <form id="f-ing" class="pila" novalidate autocomplete="off">
+  el.innerHTML = `${previa ? '' : `<div class="chips modo"><a class="chip ${rapido ? 'on' : ''}" href="#/ingreso">Rápido</a><a class="chip ${rapido ? '' : 'on'}" href="#/ingreso/completo">Completo (chequeo, fotos)</a></div>`}
+    <div class="pasos" id="pasos" ${rapido ? 'hidden' : ''}>${pasos.map((p, i) => `<span data-i="${i}">${i + 1}. ${p}</span>`).join('')}</div>
+    <form id="f-ing" class="pila ${rapido ? 'rapido' : ''}" novalidate autocomplete="off">
     <section data-paso="0" class="pila">
-      <h2>Tipo de ingreso</h2>
-      ${chips('tipo', TIPOS, o.tipo)}
+      <h2 class="sc">Tipo de ingreso</h2>
+      <div class="sc">${chips('tipo', TIPOS, o.tipo)}</div>
       <label class="lbl" id="lbl-ant" ${o.tipo === 'garantia' ? '' : 'hidden'}>Número de la orden anterior<input class="campo" name="orden_anterior" value="${esc(o.orden_anterior)}" placeholder="Ej. A-0012"></label>
       <h2>Cliente</h2>
-      <label class="lbl">WhatsApp<input class="campo" name="c_whatsapp" type="tel" inputmode="tel" value="${esc(o.cliente.whatsapp)}" placeholder="300 123 4567"></label>
+      <label class="lbl">WhatsApp (opcional)<input class="campo" name="c_whatsapp" type="tel" inputmode="tel" value="${esc(o.cliente.whatsapp)}" placeholder="300 123 4567"></label>
       <div id="cli-previo"></div>
       <label class="lbl">Nombre *<input class="campo" name="c_nombre" value="${esc(o.cliente.nombre)}" autocapitalize="words" required></label>
-      <label class="lbl">Correo<input class="campo" name="c_correo" type="email" inputmode="email" value="${esc(o.cliente.correo)}"></label>
-      <label class="lbl">Cédula (opcional)<input class="campo" name="c_documento" inputmode="numeric" value="${esc(o.cliente.documento)}"></label>
-      <label class="lbl">Otro contacto (opcional)<input class="campo" name="c_otro" value="${esc(o.cliente.otro_contacto)}" placeholder="Ej. Hermana Laura 310 555 1234"></label>
-      <p class="sec chico">El WhatsApp y el correo son opcionales: si el cliente deja su único celular, regístralo sin contacto o anota el de un familiar.</p>
+      <label class="lbl sc">Correo (opcional)<input class="campo" name="c_correo" type="email" inputmode="email" value="${esc(o.cliente.correo)}"></label>
+      <label class="lbl sc">Cédula (opcional)<input class="campo" name="c_documento" inputmode="numeric" value="${esc(o.cliente.documento)}"></label>
+      <label class="lbl sc">Otro contacto (opcional)<input class="campo" name="c_otro" value="${esc(o.cliente.otro_contacto)}" placeholder="Ej. Hermana Laura 310 555 1234"></label>
+      <p class="sec chico sc">El WhatsApp y el correo son opcionales: si el cliente deja su único celular, regístralo sin contacto o anota el de un familiar.</p>
     </section>
     <section data-paso="1" class="pila" hidden>
       <h2>Equipo</h2>
       ${chips('marca', MARCAS, o.equipo.marca)}
-      <label class="lbl">Marca<input class="campo" name="e_marca" value="${esc(o.equipo.marca)}" autocapitalize="words"></label>
+      <label class="lbl">Marca (o toca una arriba)<input class="campo" name="e_marca" value="${esc(o.equipo.marca)}" autocapitalize="words"></label>
       <label class="lbl">Modelo<input class="campo" name="e_modelo" value="${esc(o.equipo.modelo)}" placeholder="Ej. Galaxy A52, iPhone 13"></label>
-      <label class="lbl">Color<input class="campo" name="e_color" value="${esc(o.equipo.color)}"></label>
-      <label class="lbl">IMEI o serie<input class="campo" name="e_imei" inputmode="numeric" value="${esc(o.equipo.imei)}" placeholder="Marca *#06# en el equipo"></label>
-      <h3>Accesorios que deja</h3>
-      ${chips('accesorios', ACCESORIOS, o.accesorios, true)}
-      <div class="dos">
+      <label class="lbl sc">Color<input class="campo" name="e_color" value="${esc(o.equipo.color)}"></label>
+      <label class="lbl sc">IMEI o serie<input class="campo" name="e_imei" inputmode="numeric" value="${esc(o.equipo.imei)}" placeholder="Marca *#06# en el equipo"></label>
+      <h3 class="sc">Accesorios que deja</h3>
+      <div class="sc">${chips('accesorios', ACCESORIOS, o.accesorios, true)}</div>
+      <div class="dos sc">
         <label class="lbl">SIM<select class="campo" name="sim">${['No deja', 'Deja SIM', 'Deja 2 SIM'].map((v) => `<option ${o.sim === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <label class="lbl">Memoria<select class="campo" name="memoria">${['No deja', 'Deja memoria'].map((v) => `<option ${o.memoria === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       </div>
@@ -117,8 +121,8 @@ export async function vistaIngreso(el, idOrden) {
       <h2>Falla reportada</h2>
       ${chips('fallas', FALLAS, o.fallas || [], true)}
       <textarea class="campo" name="falla" rows="3" placeholder="Qué dice el cliente que le pasa">${esc(o.falla)}</textarea>
-      <label class="lbl">Diagnóstico<textarea class="campo" name="diagnostico" rows="2">${esc(o.diagnostico)}</textarea></label>
-      <label class="lbl">Repuestos<input class="campo" name="repuestos" value="${esc(o.repuestos)}"></label>
+      <label class="lbl sc">Diagnóstico<textarea class="campo" name="diagnostico" rows="2">${esc(o.diagnostico)}</textarea></label>
+      <label class="lbl sc">Repuestos<input class="campo" name="repuestos" value="${esc(o.repuestos)}"></label>
       <h3>Tiempo estimado</h3>
       <div class="chips envolver" id="atajos-fecha">
         <button type="button" class="chip" data-h="3">3 horas</button><button type="button" class="chip" data-h="hoy">Hoy 6 p. m.</button>
@@ -127,9 +131,10 @@ export async function vistaIngreso(el, idOrden) {
       <input class="campo" type="datetime-local" name="fecha_estimada" value="${aInputFecha(o.fecha_estimada)}">
       <div class="dos">
         <label class="lbl">Valor a cobrar<input class="campo" name="monto" inputmode="numeric" value="${o.monto || ''}" placeholder="$"></label>
-        <label class="lbl">Abono<input class="campo" name="abono" inputmode="numeric" value="${o.abono || ''}" placeholder="$"></label>
+        <label class="lbl">Abono<input class="campo" name="abono" inputmode="numeric" value="${o.abono || ''}" placeholder="$" ${previa ? 'readonly title="Usa Registrar abono en la orden"' : ''}></label>
       </div>
-      <div class="dos">
+      ${previa ? '<p class="sec chico">Los abonos se registran en la orden (botón Registrar abono) para que quede la forma de pago.</p>' : ''}
+      <div class="dos sc">
         <label class="lbl">Invertido (opcional)<input class="campo" name="invertido" inputmode="numeric" value="${o.invertido || ''}" placeholder="Repuestos, $"></label>
         <label class="lbl">Garantía (días)<input class="campo" name="garantia_dias" inputmode="numeric" value="${o.garantia_dias ?? cfg.garantia_dias}"></label>
       </div>
@@ -138,9 +143,9 @@ export async function vistaIngreso(el, idOrden) {
     </section>
     ${previa ? '' : `<section data-paso="5" class="pila" hidden>
       <h2>Condiciones</h2>
-      <div class="condiciones" id="condiciones"></div>
+      <details class="condiciones-caja" ${rapido ? '' : 'open'}><summary>Ver las condiciones que acepta el cliente</summary><div class="condiciones" id="condiciones"></div></details>
       <label class="check"><input type="checkbox" name="acepta"> El cliente acepta las condiciones y autoriza el tratamiento de sus datos</label>
-      <h3>Firma del cliente</h3>
+      <h3>Firma del cliente <span class="sec chico">(opcional)</span></h3>
       <canvas class="firma" id="firma"></canvas>
       <button type="button" class="btn sec chico" id="firma-limpiar">Borrar firma</button>
     </section>`}
@@ -241,6 +246,14 @@ export async function vistaIngreso(el, idOrden) {
   };
 
   const irA = (i) => {
+    if (rapido) {
+      $$('section[data-paso]', el).forEach((s) => { s.hidden = s.dataset.paso === '2'; });
+      $('#b-atras', el).textContent = 'Cancelar';
+      $('#b-sig', el).textContent = 'Guardar ingreso';
+      $('#condiciones', el).innerHTML = condicionesTexto().map((t) => `<p>${esc(t)}</p>`).join('');
+      if (!firma) firma = panelFirma($('#firma', el));
+      return;
+    }
     paso = Math.max(0, Math.min(pasos.length - 1, i));
     $$('section[data-paso]', el).forEach((s) => { s.hidden = +s.dataset.paso !== paso; });
     $$('#pasos span', el).forEach((s) => s.classList.toggle('on', +s.dataset.i <= paso));
@@ -256,6 +269,14 @@ export async function vistaIngreso(el, idOrden) {
   if (!previa) $('#firma-limpiar', el).addEventListener('click', () => firma?.limpiar());
 
   const validarPaso = () => {
+    if (rapido) {   // en el rápido se revisa todo de una vez
+      for (const p of [0, 1, 3, 5]) { paso = p; const e = validarUno(); if (e) { paso = 0; return e; } }
+      paso = 0;
+      return '';
+    }
+    return validarUno();
+  };
+  const validarUno = () => {
     if (paso === 0) {
       if (!f.c_nombre.value.trim()) return 'Escribe el nombre del cliente';
       if (f.c_correo.value && !/^\S+@\S+\.\S+$/.test(f.c_correo.value)) return 'Revisa el correo';
@@ -266,18 +287,15 @@ export async function vistaIngreso(el, idOrden) {
       const hayGuardada = previa?.desbloqueo?.cifrado && previa.desbloqueo.tipo === t;
       if (t !== 'ninguno' && !desbloqueoTexto && !hayGuardada) return t === 'patron' ? 'Dibuja el patrón' : 'Escribe la clave';
     }
-    if (pasos[paso] === 'Firma') {
-      if (!f.acepta.checked) return 'El cliente debe aceptar las condiciones';
-      if (firma?.vacio) return 'Falta la firma del cliente';
-    }
+    if (pasos[paso] === 'Firma' && !f.acepta.checked) return 'Marca que el cliente acepta las condiciones';
     return '';
   };
 
-  $('#b-atras', el).addEventListener('click', () => (paso === 0 ? history.back() : irA(paso - 1)));
+  $('#b-atras', el).addEventListener('click', () => (paso === 0 || rapido ? history.back() : irA(paso - 1)));
   $('#b-sig', el).addEventListener('click', async () => {
     const err = validarPaso();
     if (err) return toast(err, 'error');
-    if (paso < pasos.length - 1) return irA(paso + 1);
+    if (!rapido && paso < pasos.length - 1) return irA(paso + 1);
     const b = $('#b-sig', el);
     b.disabled = true;
     try { await guardarOrden(); } catch (e) {
@@ -327,7 +345,7 @@ export async function vistaIngreso(el, idOrden) {
     const guardada = await N.guardar('ordenes', datos);
     for (const blob of o.fotos_nuevas) await N.guardarImagen(blob, { tabla: 'ordenes', id: guardada.id }, 'recepcion');
     if (!previa) {
-      await N.guardarImagen(await firma.png(), { tabla: 'ordenes', id: guardada.id }, 'firma');
+      if (firma && !firma.vacio) await N.guardarImagen(await firma.png(), { tabla: 'ordenes', id: guardada.id }, 'firma');
       // un solo evento por el ingreso (con el abono, si dejó)
       const metodo = leerChips(el, 'metodo_abono') || 'Efectivo';
       await N.guardar('eventos', {
@@ -377,6 +395,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     </div>
     ${M.ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo' ? `<button class="btn ${o.estado === 'listo' ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
     ${o.estado === 'entregado' && o.pago_final ? `<p class="sec chico centro">Pagado ${esc(M.pesos(o.pago_final.monto))} en ${esc(o.pago_final.metodo)} · ${esc(M.fecha(o.entregado_en))}</p>` : ''}
+    <div class="rejilla">
     <div class="tarjeta-plana">
       <h3>${esc(o.cliente?.nombre)}</h3>
       <p class="sec">${[o.cliente?.whatsapp, o.cliente?.correo].filter(Boolean).map(esc).join(' · ') || 'Sin contacto (dejó su único celular)'}</p>
@@ -419,6 +438,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     <div class="tarjeta-plana">
       <div class="t-fila"><h3>Historial</h3><button class="btn chico" id="b-novedad">+ Novedad</button></div>
       <ol class="historial">${eventos.map((e) => `<li class="h-${esc(e.tipo)}"><b>${e.tipo === 'mensaje' ? icono('wa', 'mini') + ' ' : ''}${esc(e.texto)}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
+    </div>
     </div>
     <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a></div>
     <p class="sec chico centro">Recibido ${esc(M.fecha(o.recibido_en))}${o.recibido_por ? ' por ' + esc(o.recibido_por) : ''}${o._sucio ? ' · pendiente por subir al PC' : ''}</p>`;

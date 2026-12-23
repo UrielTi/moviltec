@@ -59,7 +59,8 @@ export function resumen({ ordenes = [], eventos = [], ventas = [] }, desde, hast
     conCosto: conCosto.length,
     porCobrar: vivas.filter((o) => !['entregado', 'no_reparable'].includes(o.estado))
       .reduce((s, o) => s + Math.max(0, (Number(o.monto) || 0) - (Number(o.abono) || 0)), 0),
-    ventas: { n: vs.length, total: vs.reduce((s, v) => s + (Number(v.precio) || 0), 0) },
+    ventas: { n: vs.length, total: vs.reduce((s, v) => s + (Number(v.precio) || 0), 0),
+      porMetodo: contar(vs.map((v) => [v.metodo_pago || 'Efectivo', Number(v.precio) || 0])) },
   };
 }
 

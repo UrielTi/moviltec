@@ -3,7 +3,7 @@ import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as M from './mensajes.js';
 import { numeroOrden } from './sync-core.js';
-import { $, $$, esc, toast, hoja, comprimir, numero, icono, tiempoRelativo } from './ui.js';
+import { $, $$, esc, toast, hoja, confirmar, comprimir, numero, icono, tiempoRelativo } from './ui.js';
 import { titulo } from './app.js';
 import { abrirMensajeria } from './ordenes.js';
 
@@ -43,10 +43,14 @@ export async function vistaVentaForm(el, id) {
     ${c('imei', 'IMEI', v.imei, 'inputmode="numeric"')}
     ${c('estado_equipo', 'Estado del equipo', v.estado_equipo)}
     <div class="dos">${c('precio', 'Precio de venta *', v.precio || '', 'inputmode="numeric" required')}${c('costo', 'Costo (opcional)', v.costo ?? '', 'inputmode="numeric"')}</div>
+    <span class="sec chico">Forma de pago</span>
+    <div class="chips envolver" id="v-metodo">${[...M.METODOS_PAGO, 'Otra'].map((m) => `<button type="button" class="chip ${(v.metodo_pago || 'Efectivo') === m || (m === 'Otra' && v.metodo_pago && !M.METODOS_PAGO.includes(v.metodo_pago)) ? 'on' : ''}" data-v="${m}">${m}</button>`).join('')}</div>
+    <input class="campo" name="metodo_otro" placeholder="¿Cuál? Ej. Daviplata, tarjeta" value="${esc(v.metodo_pago && !M.METODOS_PAGO.includes(v.metodo_pago) ? v.metodo_pago : '')}" ${v.metodo_pago && !M.METODOS_PAGO.includes(v.metodo_pago) ? '' : 'hidden'}>
     <h2>Garantía</h2>
     ${c('garantia_dias', 'Días de garantía', v.garantia_dias, 'inputmode="numeric"')}
     <label class="lbl">Condiciones<textarea class="campo" name="garantia_condiciones" rows="3">${esc(v.garantia_condiciones)}</textarea></label>
     <h2>Comprador</h2>
+    <p class="sec chico">Todo opcional.</p>
     ${c('cp_nombre', 'Nombre', v.comprador?.nombre, 'autocapitalize="words"')}
     <div class="dos">${c('cp_whatsapp', 'WhatsApp', v.comprador?.whatsapp, 'type="tel" inputmode="tel"')}${c('cp_documento', 'Cédula', v.comprador?.documento, 'inputmode="numeric"')}</div>
     ${c('cp_correo', 'Correo', v.comprador?.correo, 'type="email" inputmode="email"')}
@@ -62,6 +66,12 @@ export async function vistaVentaForm(el, id) {
     $('#v-fotos', el).innerHTML = blobs.map((b) => `<div class="foto"><img src="${URL.createObjectURL(b)}" alt=""></div>`).join('');
   });
   $('#v-cancelar', el).addEventListener('click', () => history.back());
+  $('#v-metodo', el).addEventListener('click', (e) => {
+    const b = e.target.closest('.chip');
+    if (!b) return;
+    $$('#v-metodo .chip', el).forEach((x) => x.classList.toggle('on', x === b));
+    el.querySelector('[name=metodo_otro]').hidden = b.dataset.v !== 'Otra';
+  });
   $('#f-v', el).addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.target));
@@ -74,6 +84,7 @@ export async function vistaVentaForm(el, id) {
       garantia_dias: numero(f.garantia_dias), garantia_condiciones: f.garantia_condiciones.trim(),
       comprador: { nombre: f.cp_nombre.trim(), whatsapp: f.cp_whatsapp.trim(), correo: f.cp_correo.trim(), documento: f.cp_documento.trim() },
       notas: f.notas.trim(),
+      metodo_pago: (() => { const m = $('#v-metodo .chip.on', el)?.dataset.v || 'Efectivo'; return m === 'Otra' ? (f.metodo_otro.trim() || 'Otra') : m; })(),
     };
     if (!previa) {
       const n = await N.siguienteNumero('venta');
@@ -82,7 +93,7 @@ export async function vistaVentaForm(el, id) {
     const g = await N.guardar('ventas', datos);
     for (const b of blobs) await N.guardarImagen(b, { tabla: 'ventas', id: g.id }, 'entrega');
     toast('Venta guardada', 'ok');
-    location.hash = '#/venta/' + g.id + (previa ? '' : '?enviar=1');
+    location.replace('#/venta/' + g.id + (previa ? '' : '?enviar=1'));
   });
 }
 
@@ -99,7 +110,7 @@ export async function vistaVenta(el, idq) {
       <dl class="datos">
         ${v.imei ? `<dt>IMEI</dt><dd class="mono">${esc(v.imei)}</dd>` : ''}
         <dt>Estado</dt><dd>${esc(v.estado_equipo || '—')}</dd>
-        <dt>Precio</dt><dd>${M.pesos(v.precio)}</dd>
+        <dt>Precio</dt><dd>${M.pesos(v.precio)}${v.metodo_pago ? ' · ' + esc(v.metodo_pago) : ''}</dd>
         ${v.costo != null && v.costo !== '' ? `<dt>Costo</dt><dd>${M.pesos(v.costo)}</dd><dt>Ganancia</dt><dd>${M.pesos(v.precio - v.costo)}</dd>` : ''}
         <dt>Fecha</dt><dd>${esc(M.fecha(v.fecha))}</dd>
         <dt>Garantía</dt><dd class="${fin < Date.now() ? 'sec' : 'naranja'}">${Number(v.garantia_dias) || 0} días · ${fin < Date.now() ? 'vencida' : 'hasta ' + esc(M.fecha(fin, false))}</dd>
@@ -122,6 +133,8 @@ export async function vistaVenta(el, idq) {
   $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'venta', registro: v, plantilla: 'venta' }));
   if (new URLSearchParams(qs || '').get('enviar') || new URLSearchParams(location.hash.split('?')[1] || '').get('enviar')) {
     history.replaceState(null, '', '#/venta/' + id);
-    if (v.comprador?.whatsapp || v.comprador?.correo) abrirMensajeria({ tipo: 'venta', registro: v, plantilla: 'venta' });
+    if ((v.comprador?.whatsapp || v.comprador?.correo) && (await confirmar(`Venta ${v.numero} guardada. ¿Enviarle la garantía al comprador?`, 'Enviar', 'No, después'))) {
+      abrirMensajeria({ tipo: 'venta', registro: v, plantilla: 'venta' });
+    }
   }
 }

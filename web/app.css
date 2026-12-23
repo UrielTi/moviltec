@@ -238,4 +238,58 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 .logo-grande { width: 96px; height: 96px; margin: 0 auto; color: var(--texto); }
 .alerta-caja { background: #3a1414; color: #ffb4b4; border-radius: 12px; padding: 12px; font-size: .9rem; text-align: left; }
 
+/* ingreso rápido / completo */
+.chips.modo .chip { display: inline-flex; align-items: center; text-decoration: none; }
+.rapido .sc { display: none !important; }
+.condiciones-caja summary { cursor: pointer; color: var(--naranja2); padding: 6px 0; font-size: .92rem; }
+.condiciones-caja[open] summary { margin-bottom: 8px; }
+.rejilla { display: flex; flex-direction: column; gap: 12px; }
+
 @media (min-width: 700px) { main { padding-top: 24px; } }
+
+/* iPad (y tabletas): más espacio, dos o tres columnas, hojas como ventana centrada */
+@media (min-width: 768px) {
+  body { font-size: 17px; }
+  main { max-width: 1080px; padding-left: calc(var(--sl) + 28px); padding-right: calc(var(--sr) + 28px); gap: 16px; }
+  .barra { padding-left: calc(var(--sl) + 28px); padding-right: calc(var(--sr) + 28px); }
+  .barra h1 { font-size: 1.3rem; }
+  .sync { max-width: 40vw; }
+  .lista { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .lista > .vacio { grid-column: 1 / -1; }
+  .stats { gap: 14px; }
+  .stat { padding: 16px; }
+  .rejilla { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .fotos { grid-template-columns: repeat(4, 1fr); }
+  #met { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  #met > .stats { grid-column: 1 / -1; }
+  /* formularios: ancho cómodo, centrados */
+  #f-ing, #f-v, #f-taller, .pasos, .chips.modo, .bienvenida { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
+  .pasos { margin-left: auto; margin-right: auto; padding: 0; }
+  #f-ing section[data-paso="2"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+  #f-ing section[data-paso="2"][hidden] { display: none !important; }
+  #f-ing section[data-paso="2"] > h2, #f-ing section[data-paso="2"] > .lbl, #f-ing section[data-paso="2"] > h3,
+  #f-ing section[data-paso="2"] > .fotos, #f-ing section[data-paso="2"] > .btn { grid-column: 1 / -1; }
+  .firma { height: 240px; }
+  .condiciones { max-height: 40vh; }
+  .barra-accion { max-width: 760px; }
+  /* barra inferior: centrada para que el pulgar llegue también con el iPad apoyado */
+  .nav { padding-left: max(calc(var(--sl) + 6px), calc((100% - 720px) / 2)); padding-right: max(calc(var(--sr) + 6px), calc((100% - 720px) / 2)); }
+  .nav a { font-size: .8rem; }
+  .hoja-fondo { align-items: center; justify-content: center; padding: 24px; }
+  .hoja { max-width: 560px; border-radius: 22px; border-bottom: 1px solid var(--borde); max-height: 86vh;
+    padding-bottom: 20px; transform: translateY(24px) scale(.98); opacity: 0; transition: transform .2s ease-out, opacity .2s; }
+  .hoja-fondo.ver .hoja { opacity: 1; }
+  .hoja-asa { display: none; }
+  .estados { grid-template-columns: repeat(2, 1fr); }
+  .toast { bottom: calc(var(--nav) + var(--sb) + 28px); }
+}
+/* iPad horizontal o iPad Pro 13": tres columnas en las listas */
+@media (min-width: 1180px) {
+  main { max-width: 1240px; }
+  .lista { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .fotos { grid-template-columns: repeat(5, 1fr); }
+}
+/* a lo ancho con el iPad: los botones de las tarjetas no se estiran de más */
+@media (hover: hover) and (pointer: fine) {
+  .tarjeta:hover { border-color: #3a3a40; }
+}

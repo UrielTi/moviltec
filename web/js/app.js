@@ -7,8 +7,8 @@ import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
-import { vistaRepuestos, tarjetaPagoRepuesto, recordarPagos, activarPagos } from './repuestos.js';
-import { pendientesDePago } from './metricas.js';
+import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
+import { pendientesDePago, pagosAgrupados } from './metricas.js';
 
 const vista = () => $('#vista');
 
@@ -193,7 +193,7 @@ async function vistaAvisos() {
   vista().innerHTML =
     (pagar.length ? `<h2 class="seccion">Repuestos por pagar <span class="cuenta">${pagar.length}</span></h2>
     <p class="sec chico">Apartados que vencen mañana o ya vencieron. Total pendiente de todos los apartados: ${esc(pesos(pend.reduce((t, r) => t + (Number(r.costo) || 0), 0)))}.</p>
-    ${pagar.map(tarjetaPagoRepuesto).join('')}` : '') +
+    ${pagosAgrupados(pagar).map(tarjetaGrupoPago).join('')}` : '') +
     seccion('Pasaron el tiempo estimado', av.atrasadas, 'demora', 'Avísale al cliente que va a tardar más y ponle una nueva fecha.') +
     seccion('Demorados', av.demoradas, 'demora', 'Equipos marcados como demorados (con su motivo).') +
     seccion(`Listos sin recoger (más de ${cfg.dias_recordatorio} días)`, av.sinRecoger, 'listo', `Recuérdale al cliente que lo recoja. Pasados ${cfg.dias_abandono} días aplica la política de equipos no recogidos.`);

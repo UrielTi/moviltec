@@ -4,7 +4,7 @@
 import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as M from './mensajes.js';
-import { finDeMes, inicioDe, moverPeriodo, pendientesDePago, recordarPagos, resumenRepuestos, serieRepuestos } from './metricas.js';
+import { finDeMes, inicioDe, moverPeriodo, pendientesDePago, recordarPagos, resumenRepuestos, serieRepuestos, proveedores, datosProveedor, deudaProveedor, pagosAgrupados, claveProveedor } from './metricas.js';
 import { $, $$, esc, toast, hoja, confirmar, comprimir, tiempoRelativo, numero, icono } from './ui.js';
 import { titulo } from './app.js';
 
@@ -36,6 +36,38 @@ export function tarjetaPagoRepuesto(r) {
   </div>`;
 }
 
+/**
+ * Tarjeta de lo que se le debe a un proveedor para un mismo día: si son varios repuestos,
+ * se pueden pagar todos juntos con un botón (o uno por uno).
+ */
+export function tarjetaGrupoPago(g) {
+  if (g.lista.length === 1) return tarjetaPagoRepuesto(g.lista[0]);
+  const urgente = Math.ceil((g.fecha_pago - N.ahora()) / 86400000) <= 1;
+  return `<div class="tarjeta rep grupo ${urgente ? 'urgente' : ''}">
+    <div class="t-fila"><b>${esc(g.proveedor || 'Sin proveedor')}</b><b>${esc(M.pesos(g.total))}</b></div>
+    <small class="sec">${g.lista.length} repuestos juntos${g.vendedor ? ' · ' + esc(g.vendedor) : ''}</small>
+    <ul class="g-items">${g.lista.map((r) => `<li><span>${esc(r.descripcion)}${r.orden_numero ? ` · <a href="#/orden/${esc(r.orden_id)}">${esc(r.orden_numero)}</a>` : ''}</span>
+      <span class="g-der">${esc(M.pesos(r.costo))}<button class="btn chico sec" data-pagar-rep="${esc(r.id)}" aria-label="Pagar solo ${esc(r.descripcion)}">Solo este</button></span></li>`).join('')}</ul>
+    <div class="t-fila"><span class="${urgente ? 'rojo' : 'naranja'}">${icono('reloj', 'mini')} ${esc(textoVence(g))}</span>
+    <button class="btn chico" data-pagar-grupo="${esc(g.lista.map((r) => r.id).join(','))}">Pagué todo</button></div>
+  </div>`;
+}
+
+/** Marca varios apartados del mismo proveedor como pagados de una vez. */
+export async function marcarPagados(ids) {
+  const lista = (await Promise.all(ids.map((id) => db.obtener('repuestos', id)))).filter((r) => r && !r.pagado);
+  if (!lista.length) return false;
+  const total = lista.reduce((s, r) => s + (Number(r.costo) || 0), 0);
+  if (!(await confirmar(`¿Ya se pagaron los ${lista.length} repuestos (${M.pesos(total)})${lista[0].proveedor ? ' a ' + lista[0].proveedor : ''}?`, 'Sí, pagué todo'))) return false;
+  const ahora = N.ahora();
+  for (const r of lista) {
+    await N.guardar('repuestos', { ...r, pagado: true, pagado_en: ahora });
+    if (r.orden_id) await N.guardar('eventos', { orden_id: r.orden_id, tipo: 'repuesto', repuesto_id: r.id, texto: `Repuesto apartado pagado: ${r.descripcion} · ${M.pesos(r.costo)} (pago junto de ${M.pesos(total)}${r.proveedor ? ' a ' + r.proveedor : ''})`, fecha: ahora, autor: N.estado.dispositivo?.nombre });
+  }
+  toast(`${lista.length} repuestos pagados`, 'ok');
+  return true;
+}
+
 /** Marca un apartado como pagado y lo deja en el historial de la orden. */
 export async function marcarPagado(id) {
   const r = await db.obtener('repuestos', id);
@@ -51,6 +83,8 @@ export async function marcarPagado(id) {
 /** Escucha los botones “Ya lo pagué” dentro de `raiz`. */
 export function activarPagos(raiz, despues) {
   raiz.addEventListener('click', async (e) => {
+    const g = e.target.closest('[data-pagar-grupo]');
+    if (g) { e.preventDefault(); if (await marcarPagados(g.dataset.pagarGrupo.split(','))) despues?.(); return; }
     const b = e.target.closest('[data-pagar-rep]');
     if (!b) return;
     e.preventDefault();
@@ -70,6 +104,7 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
     .sort((a, b) => b.recibido_en - a.recibido_en);
   const r = repuesto || { modalidad: 'contado', fecha: N.ahora(), comprado: true, orden_id: orden?.id || '' };
   const unicos = (k) => [...new Set(todos.map((x) => x[k]).filter(Boolean))].slice(0, 30);
+  const provs = proveedores(todos);
   const eq = (o) => [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ');
   return new Promise((ok) => {
     let listo = false;
@@ -82,8 +117,10 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
         <label class="lbl">Qué repuesto *<input class="campo" name="descripcion" value="${esc(r.descripcion)}" placeholder="Ej. Pantalla A52 OLED" required></label>
         <label class="lbl">Cuánto costó *<input class="campo" name="costo" inputmode="numeric" value="${r.costo ? esc(M.pesos(r.costo)) : ''}" placeholder="$0" required></label>
         <label class="lbl">Dónde lo compró<input class="campo" name="proveedor" list="dl-prov" value="${esc(r.proveedor)}" placeholder="Ej. C. C. Monterrey, local 204"></label>
+        ${provs.length ? `<div class="chips" id="provs" aria-label="Proveedores de siempre">${provs.slice(0, 8).map((p) => `<button type="button" class="chip ${claveProveedor(p.nombre) === claveProveedor(r.proveedor) ? 'on' : ''}" data-prov="${esc(p.nombre)}">${esc(p.nombre)}</button>`).join('')}</div>` : ''}
+        <small class="sec" id="prov-ok" hidden></small>
         <label class="lbl">A quién se lo compró<input class="campo" name="vendedor" list="dl-vend" value="${esc(r.vendedor)}" placeholder="Nombre y teléfono"></label>
-        <datalist id="dl-prov">${unicos('proveedor').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
+        <datalist id="dl-prov">${provs.map((p) => p.nombre).map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
         <datalist id="dl-vend">${unicos('vendedor').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
         <div class="chips envolver" data-g="comprado">
           <button type="button" class="chip ${r.comprado !== false ? 'on' : ''}" data-v="1">Ya lo compré</button>
@@ -95,6 +132,7 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
           <button type="button" class="chip ${r.modalidad !== 'apartado' ? 'on' : ''}" data-v="contado">De una (pagado)</button>
           <button type="button" class="chip ${r.modalidad === 'apartado' ? 'on' : ''}" data-v="apartado">Apartado (pago después)</button>
         </div>
+        <div class="deuda" id="deuda" hidden></div>
         <label class="lbl" id="lbl-pago" ${r.modalidad === 'apartado' ? '' : 'hidden'}>Cuándo hay que pagarlo
           <input class="campo" type="date" name="fecha_pago" value="${soloFecha(r.fecha_pago || finDeMes(r.fecha || N.ahora()))}">
           <small class="sec">Por defecto, el último día del mes. Te recuerda un día antes.</small></label>
@@ -105,15 +143,57 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
       </form>`, { alCerrar: () => { if (!listo) ok(null); } });
     const f = $('#f-rep', el);
     const grupo = (g) => $(`[data-g="${g}"] .chip.on`, el)?.dataset.v;
+    const elegir = (cont, c) => $$('.chip', cont).forEach((x) => x.classList.toggle('on', x === c));
+    // Juntar el pago con lo que ya se le debe al proveedor, o dejarlo para otro día.
+    let junto = repuesto ? null : undefined;   // undefined = aún no decide (se propone juntar)
+    const pintarDeuda = () => {
+      const d = deudaProveedor(todos, f.proveedor.value, repuesto?.id);
+      const caja = $('#deuda', el);
+      const apartado = grupo('modalidad') === 'apartado';
+      if (!d) { caja.hidden = true; caja.innerHTML = ''; $('#lbl-pago', el).hidden = !apartado; return; }
+      if (junto === undefined) junto = d.fechas[0].fecha_pago;
+      const nombre = f.proveedor.value.trim();
+      caja.hidden = false;
+      caja.innerHTML = `<p>${icono('reloj', 'mini')} Ya le debes <b>${esc(M.pesos(d.total))}</b> a <b>${esc(nombre)}</b> (${d.n} ${d.n === 1 ? 'repuesto apartado' : 'repuestos apartados'}).</p>
+        ${apartado ? `<p class="sec chico">¿Lo pagas el mismo día que lo otro o en otra fecha?</p>
+        <div class="chips envolver" id="junto">${d.fechas.map((x) => `<button type="button" class="chip ${junto && Math.abs(junto - x.fecha_pago) < 86400000 ? 'on' : ''}" data-junto="${x.fecha_pago}">Juntar: pagar todo el ${esc(M.fecha(x.fecha_pago, false))}</button>`).join('')}
+          <button type="button" class="chip ${junto ? '' : 'on'}" data-junto="0">Separar: otro día de pago</button></div>` : ''}`;
+      $('#lbl-pago', el).hidden = !apartado || !!junto;
+      if (apartado && junto) f.fecha_pago.value = soloFecha(junto);
+    };
+    let autoVendedor = false;
+    const usarProveedor = () => {
+      const p = datosProveedor(todos, f.proveedor.value);
+      $$('#provs .chip', el).forEach((x) => x.classList.toggle('on', !!p && claveProveedor(x.dataset.prov) === claveProveedor(p.nombre)));
+      const aviso = $('#prov-ok', el);
+      if (p && !repuesto) {
+        if (p.vendedor && (!f.vendedor.value.trim() || autoVendedor)) { f.vendedor.value = p.vendedor; autoVendedor = true; }
+        const c = $(`[data-g="modalidad"] [data-v="${p.modalidad === 'apartado' ? 'apartado' : 'contado'}"]`, el);
+        if (c) elegir(c.parentElement, c);
+        aviso.textContent = `Proveedor de siempre: se llenaron sus datos (${p.veces} ${p.veces === 1 ? 'compra' : 'compras'} antes). Puedes cambiarlos.`;
+        aviso.hidden = false;
+      } else aviso.hidden = true;
+      junto = repuesto ? null : undefined;
+      pintarDeuda();
+    };
+    f.proveedor.addEventListener('change', usarProveedor);
+    f.proveedor.addEventListener('input', () => { if (datosProveedor(todos, f.proveedor.value)) usarProveedor(); else { $('#prov-ok', el).hidden = true; pintarDeuda(); } });
+    f.vendedor.addEventListener('input', () => { autoVendedor = false; });
     el.addEventListener('click', (e) => {
+      const pv = e.target.closest('[data-prov]');
+      if (pv) { f.proveedor.value = pv.dataset.prov; return usarProveedor(); }
+      const j = e.target.closest('[data-junto]');
+      if (j) { junto = Number(j.dataset.junto) || null; elegir(j.parentElement, j); return pintarDeuda(); }
       const c = e.target.closest('[data-g] .chip');
       if (!c) return;
-      $$('.chip', c.parentElement).forEach((x) => x.classList.toggle('on', x === c));
+      elegir(c.parentElement, c);
       $('#lbl-pago', el).hidden = grupo('modalidad') !== 'apartado';
       $('#lbl-fecha', el).textContent = grupo('comprado') === '0' ? 'Qué día lo pidió' : 'Qué día lo compró';
+      pintarDeuda();
     });
+    if (r.proveedor) pintarDeuda();
     f.costo.addEventListener('blur', () => { if (f.costo.value) f.costo.value = M.pesos(numero(f.costo.value)); });
-    f.fecha.addEventListener('change', () => { if (!repuesto) f.fecha_pago.value = soloFecha(finDeMes(deSoloFecha(f.fecha.value) || N.ahora())); });
+    f.fecha.addEventListener('change', () => { if (!repuesto && !junto) f.fecha_pago.value = soloFecha(finDeMes(deSoloFecha(f.fecha.value) || N.ahora())); });
     $('#rep-fotos', el).addEventListener('change', async (e) => {
       for (const a of e.target.files) {
         const b = await comprimir(a);
@@ -147,7 +227,7 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
       const g = await N.guardar('repuestos', datos);
       for (const b of fotos) await N.guardarImagen(b, { tabla: 'repuestos', id: g.id }, 'evidencia');
       if (ordenId && !repuesto) {
-        const pago = modalidad === 'apartado' ? `apartado, pagar antes del ${M.fecha(datos.fecha_pago, false)}` : 'pagado de una';
+        const pago = modalidad === 'apartado' ? `apartado, pagar antes del ${M.fecha(datos.fecha_pago, false)}${junto && deudaProveedor(todos, datos.proveedor) ? ' (junto con lo que ya se le debe)' : ''}` : 'pagado de una';
         await N.guardar('eventos', {
           orden_id: ordenId, tipo: 'repuesto', repuesto_id: g.id, fecha: ahora, autor: N.estado.dispositivo?.nombre,
           texto: `Repuesto ${datos.comprado ? 'comprado' : 'pedido'}: ${datos.descripcion} · ${M.pesos(datos.costo)}${datos.proveedor ? ' en ' + datos.proveedor : ''}${datos.vendedor ? ' (' + datos.vendedor + ')' : ''} · ${pago}${fotos.length ? ` · ${fotos.length} foto${fotos.length > 1 ? 's' : ''}` : ''}`,
@@ -256,7 +336,7 @@ export async function vistaRepuestos(el) {
     el.innerHTML = `
       <button class="btn" id="b-nuevo-rep">+ Registrar repuesto</button>
       <h2 class="seccion">Pendientes por pagar <span class="cuenta">${pend.length}</span></h2>
-      ${pend.length ? `<p class="sec chico">Repuestos apartados: ${esc(M.pesos(totalPend))} en total.</p>${pend.map(tarjetaPagoRepuesto).join('')}` : '<div class="vacio chico">No debes ningún repuesto.</div>'}
+      ${pend.length ? `<p class="sec chico">Repuestos apartados: ${esc(M.pesos(totalPend))} en total.</p>${pagosAgrupados(pend).map(tarjetaGrupoPago).join('')}` : '<div class="vacio chico">No debes ningún repuesto.</div>'}
       <div class="chips" id="per">${PERIODOS.map(([k, t]) => `<button class="chip ${k === periodoActual ? 'on' : ''}" data-p="${k}">${t}</button>`).join('')}</div>
       <div class="stats">
         <div class="stat">${esc(M.pesos(r.invertido))}<small>Invertido</small></div>

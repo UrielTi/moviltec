@@ -157,3 +157,29 @@ test('serie para la gráfica y margen de cada orden', () => {
   assert.equal(s[1].cobrado, 50000);
   assert.deepEqual(margenOrden(ordenes[0], repuestos), { repuestos: 130000, invertido: 140000, ganancia: 110000, porcentaje: 44 });
 });
+
+// ---------- proveedores ----------
+import { proveedores, datosProveedor, deudaProveedor, pagosAgrupados } from '../../web/js/metricas.js';
+test('proveedores de siempre: rellena los datos del último registro y detecta la deuda', () => {
+  const fin = new Date(2026, 11, 31, 18).getTime(), otro = new Date(2027, 0, 15, 18).getTime();
+  const reps = [
+    { id: 'a', proveedor: 'Local 204', vendedor: 'Don Luis 300', modalidad: 'apartado', costo: 100000, fecha: 1, fecha_pago: fin },
+    { id: 'b', proveedor: ' local 204 ', vendedor: 'Don Luis 311', modalidad: 'apartado', costo: 50000, fecha: 2, fecha_pago: fin + 3600000 },
+    { id: 'c', proveedor: 'Local 204', modalidad: 'apartado', costo: 20000, fecha: 3, fecha_pago: otro },
+    { id: 'd', proveedor: 'Local 204', modalidad: 'apartado', costo: 999, fecha: 4, fecha_pago: fin, pagado: true },
+    { id: 'e', proveedor: 'Monterrey', modalidad: 'contado', costo: 5000, fecha: 5 },
+    { id: 'f', proveedor: 'Local 204', modalidad: 'apartado', costo: 7777, fecha: 6, fecha_pago: fin, borrado: true },
+  ];
+  assert.deepEqual(proveedores(reps).map((p) => [p.nombre, p.veces]), [['Local 204', 4], ['Monterrey', 1]]);
+  const p = datosProveedor(reps, 'LOCAL 204');
+  assert.equal(p.vendedor, 'Don Luis 311');           // el más reciente con vendedor
+  assert.equal(p.modalidad, 'apartado');
+  assert.equal(datosProveedor(reps, 'Nuevo'), null);
+  const d = deudaProveedor(reps, 'local 204');
+  assert.equal(d.total, 170000); assert.equal(d.n, 3);
+  assert.deepEqual(d.fechas.map((x) => [x.total, x.n]), [[150000, 2], [20000, 1]]);   // mismo día se junta
+  assert.equal(deudaProveedor(reps, 'local 204', 'c').total, 150000);                 // sin el que se corrige
+  assert.equal(deudaProveedor(reps, 'Monterrey'), null);
+  const g = pagosAgrupados(pendientesDePago(reps, 0));
+  assert.deepEqual(g.map((x) => [x.proveedor, x.total, x.lista.length]), [['Local 204', 150000, 2], ['Local 204', 20000, 1]]);
+});

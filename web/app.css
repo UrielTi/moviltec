@@ -329,3 +329,10 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 .g-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
 .g-leyenda i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .tarjeta.rep .btn { flex: none; white-space: nowrap; }
+/* Proveedores: deuda acumulada y pago junto */
+.deuda { border: 1px solid var(--naranja); border-radius: 12px; padding: 10px 12px; background: rgba(255,122,0,.08); display: grid; gap: 8px; }
+.deuda p { margin: 0; }
+.g-items { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.g-items li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; border-top: 1px solid var(--borde); padding-top: 6px; }
+.g-der { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.g-items .btn.chico { min-height: 32px; padding: 0 10px; font-size: .8rem; }

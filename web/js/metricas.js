@@ -164,3 +164,64 @@ export function margenOrden(o, repuestos = []) {
   const monto = Number(o.monto) || 0;
   return { repuestos: rep, invertido: inv, ganancia: monto - inv, porcentaje: monto > 0 ? Math.round(((monto - inv) / monto) * 100) : null };
 }
+
+// ---------- Proveedores de repuestos ----------
+/** Nombre de proveedor normalizado para comparar ("  Local 204 " = "local 204"). */
+export const claveProveedor = (p) => String(p || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Proveedores usados, del más frecuente al menos, con sus últimos datos (vendedor, cómo se paga). */
+export function proveedores(repuestos) {
+  const m = new Map();
+  for (const r of vivos(repuestos).sort((a, b) => (a.fecha || 0) - (b.fecha || 0))) {
+    const k = claveProveedor(r.proveedor);
+    if (!k) continue;
+    const p = m.get(k) || { nombre: r.proveedor.trim(), veces: 0 };
+    p.veces += 1;
+    p.ultimo = r.fecha || 0;
+    p.nombre = r.proveedor.trim();
+    if (r.vendedor) p.vendedor = r.vendedor;
+    p.modalidad = r.modalidad;
+    m.set(k, p);
+  }
+  return [...m.values()].sort((a, b) => b.veces - a.veces || b.ultimo - a.ultimo);
+}
+
+/** Últimos datos de un proveedor ya usado, o null si es nuevo. */
+export function datosProveedor(repuestos, nombre) {
+  const k = claveProveedor(nombre);
+  return (k && proveedores(repuestos).find((p) => claveProveedor(p.nombre) === k)) || null;
+}
+
+const diaDe = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+/**
+ * Lo que se le debe a un proveedor (apartados sin pagar), agrupado por día de pago.
+ * `sinId` deja fuera el repuesto que se está corrigiendo.
+ */
+export function deudaProveedor(repuestos, nombre, sinId = null) {
+  const k = claveProveedor(nombre);
+  if (!k) return null;
+  const lista = vivos(repuestos).filter((r) => porPagar(r) && r.id !== sinId && claveProveedor(r.proveedor) === k);
+  if (!lista.length) return null;
+  const fechas = new Map();
+  for (const r of lista) {
+    const t = r.fecha_pago || finDeMes(r.fecha);
+    const g = fechas.get(diaDe(t)) || { fecha_pago: t, total: 0, n: 0 };
+    g.total += costo(r); g.n += 1;
+    fechas.set(diaDe(t), g);
+  }
+  return { total: lista.reduce((s, r) => s + costo(r), 0), n: lista.length, fechas: [...fechas.values()].sort((a, b) => a.fecha_pago - b.fecha_pago) };
+}
+
+/** Apartados por pagar agrupados por proveedor y día de pago (para pagar todo junto). */
+export function pagosAgrupados(pendientes) {
+  const m = new Map();
+  for (const r of pendientes) {
+    const t = r.fecha_pago || finDeMes(r.fecha);
+    const k = `${claveProveedor(r.proveedor)}|${diaDe(t)}`;
+    const g = m.get(k) || { proveedor: (r.proveedor || '').trim(), vendedor: r.vendedor, fecha_pago: t, total: 0, lista: [] };
+    g.total += costo(r); g.lista.push(r);
+    m.set(k, g);
+  }
+  return [...m.values()].sort((a, b) => a.fecha_pago - b.fecha_pago);
+}

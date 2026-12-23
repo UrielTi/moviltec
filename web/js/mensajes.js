@@ -26,6 +26,43 @@ export const PLANTILLAS = {
 
 const DIA = 86400000;
 
+/** Chequeo del equipo al recibirlo: [clave, título, opciones]. Lo usan el ingreso y el mensaje de recibido. */
+export const CHEQUEO = [
+  ['enciende', 'Enciende', ['Sí', 'No', 'A veces']],
+  ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen']],
+  ['tactil', 'Táctil', ['Bien', 'Falla', 'No se pudo probar']],
+  ['golpes', 'Golpes / marco', ['Sin golpes', 'Golpes leves', 'Golpes fuertes', 'Doblado']],
+  ['tapa', 'Tapa trasera', ['Bien', 'Rayada', 'Rota']],
+  ['humedad', 'Humedad', ['No', 'Sí, mojado', 'Indicador activado']],
+  ['camaras', 'Cámaras', ['Bien', 'Falla', 'No se pudo probar']],
+  ['carga', 'Carga', ['Bien', 'No carga', 'Intermitente']],
+  ['botones', 'Botones', ['Bien', 'Falla']],
+  ['senal', 'Señal / SIM', ['Bien', 'Sin señal', 'No se pudo probar']],
+  ['cuenta', 'Cuenta iCloud / Google', ['No tiene', 'Activa (cliente da acceso)', 'Activa sin acceso', 'No sabe']],
+];
+
+/** Cómo llegó el equipo, según el chequeo. */
+export function condicionEquipo(o = {}) {
+  const r = o.recepcion || {};
+  return {
+    mojado: /^sí|indicador/i.test(r.humedad || ''),
+    golpeado: /leves|fuertes|doblado/i.test(r.golpes || '') || r.pantalla === 'Rota' || r.tapa === 'Rota',
+    noEnciende: r.enciende === 'No',
+    cuentaSinAcceso: r.cuenta === 'Activa sin acceso',
+  };
+}
+
+/** Avisos de lo que el taller no responde, según cómo llegó el equipo. */
+export function responsabilidades(o = {}) {
+  const c = condicionEquipo(o);
+  const l = [];
+  if (c.mojado) l.push('Tu equipo llegó *mojado*: el daño por líquido puede seguir avanzando durante la revisión. No nos hacemos responsables si deja de encender o aparecen otras fallas por la humedad.');
+  if (c.golpeado) l.push('Tu equipo llegó *golpeado*: al abrirlo pueden aparecer daños ocultos. No nos hacemos responsables por fallas causadas por esos golpes.');
+  if (c.noEnciende) l.push('El equipo *no enciende*: no pudimos probar pantalla, cámaras, táctil ni otras funciones al recibirlo. No respondemos por fallas que aparezcan al encenderlo.');
+  if (c.cuentaSinAcceso) l.push('Tiene una cuenta iCloud o Google activa sin acceso: no respondemos por bloqueos de la cuenta.');
+  return l;
+}
+
 /** Mensaje que corresponde a cada estado (siempre opcional: el cliente puede no tener cómo leerlo). */
 export function plantillaPorEstado(e) {
   return {
@@ -109,7 +146,7 @@ function ficha(o, taller, { conFalla = true } = {}) {
   l.push(`*Orden:* ${o.numero || ''}`);
   l.push(`*Cliente:* ${o.cliente?.nombre || ''}${o.cliente?.whatsapp ? ' · ' + o.cliente.whatsapp : ''}`);
   l.push(`*Equipo:* ${equipoTexto(o.equipo)}${o.equipo?.imei ? ` (IMEI/serie ${o.equipo.imei})` : ''}`);
-  if (conFalla && o.falla) l.push(`*Falla reportada:* ${o.falla}`);
+  if (conFalla && o.falla) l.push(`*Por qué lo trae:* ${o.falla}`);
   if (o.diagnostico) l.push(`*Diagnóstico:* ${o.diagnostico}`);
   l.push(`*Estado:* ${ESTADOS[o.estado] || o.estado}${o.estado === 'demorado' && o.motivo_demora ? ` (${o.motivo_demora})` : ''}`);
   if (!['listo', 'entregado', 'no_reparable'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
@@ -120,6 +157,28 @@ function ficha(o, taller, { conFalla = true } = {}) {
     l.push('*Valor:* por definir tras el diagnóstico');
   }
   return l.join('\n');
+}
+
+/** Lo que deja el cliente y cómo se revisó el equipo al recibirlo. */
+function bloqueRecepcion(o) {
+  const l = ['🔎 *Así recibimos tu equipo:*'];
+  l.push(`• SIM: ${o.sim || 'No deja'}`);
+  l.push(`• Memoria: ${o.memoria || 'No deja'}`);
+  l.push(`• Accesorios: ${(o.accesorios || []).length ? o.accesorios.join(', ') : 'No deja'}`);
+  const r = o.recepcion || {};
+  for (const [k, t] of CHEQUEO) if (r[k]) l.push(`• ${t}: ${r[k]}`);
+  if (r.observaciones) l.push(`• Observaciones: ${r.observaciones}`);
+  return l.join('\n');
+}
+
+function queSeHara(o) {
+  const l = [];
+  if (o.tipo === 'diagnostico') l.push('Solo diagnóstico: te avisamos qué tiene y cuánto vale, y tú decides si lo reparamos.');
+  else if (o.tipo === 'garantia') l.push(`Revisión por garantía${o.orden_anterior ? ` de la orden ${o.orden_anterior}` : ''}.`);
+  if (o.diagnostico) l.push(o.diagnostico);
+  else if (o.tipo !== 'diagnostico') l.push('Revisamos el equipo y te confirmamos el diagnóstico y el valor antes de reparar.');
+  if (o.repuestos) l.push(`Repuestos: ${o.repuestos}`);
+  return `🛠️ *Lo que vamos a hacer:* ${l.join(' ')}`;
 }
 
 function bloqueGarantia(o, taller, desde) {
@@ -173,8 +232,15 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
       p.push(`Hola ${nombre},`);
   }
   p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado' }));
-  const g = bloqueGarantia(o, taller, plantilla === 'entregado' ? (o.entregado_en || Date.now()) : null);
-  if (g && plantilla !== 'no_reparable') p.push(g);
+  if (plantilla === 'recibido') {
+    p.push(bloqueRecepcion(o));
+    p.push(queSeHara(o));
+    const resp = responsabilidades(o);
+    if (resp.length) p.push('⚠️ *Importante:*\n' + resp.map((x) => `• ${x}`).join('\n'));
+  }
+  // La garantía se da al final (equipo listo o entregado), nunca al recibirlo.
+  const g = ['listo', 'entregado'].includes(plantilla) ? bloqueGarantia(o, taller, plantilla === 'entregado' ? (o.entregado_en || Date.now()) : null) : '';
+  if (g) p.push(g);
   if (plantilla === 'listo' && taller.dias_abandono) {
     p.push(`Recuerda recogerlo en los próximos ${taller.dias_abandono} días. Trae este comprobante. Pasados ${taller.dias_abandono} días no nos hacemos responsables por el equipo.`);
   }
@@ -258,7 +324,7 @@ export function avisos(ordenes, ahora = Date.now(), diasAbandono = 30) {
   for (const o of ordenes) {
     if (o.borrado) continue;
     if (ESTADOS_ABIERTOS.includes(o.estado) && o.fecha_estimada && o.fecha_estimada < ahora) atrasadas.push(o);
-    else if (o.estado === 'demorado') demoradas.push(o);
+    if (o.estado === 'demorado') demoradas.push(o);
     if (o.estado === 'listo' && o.listo_en && ahora - o.listo_en > (Number(diasAbandono) || 30) * DIA) sinRecoger.push(o);
   }
   atrasadas.sort((a, b) => a.fecha_estimada - b.fecha_estimada);

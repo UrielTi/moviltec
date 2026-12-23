@@ -78,7 +78,18 @@ esa etiqueta.
 - **Mensajes** por WhatsApp (personal o Business), por correo o con "Compartir con fotos". Hay
   plantillas para recibido, novedad, va a tardar más, listo, entregado y no reparable. Ver
   [docs/whatsapp-y-correo.md](docs/whatsapp-y-correo.md).
-- **Avisos**: equipos que pasaron la fecha estimada, demorados y listos que no se recogen.
+  El mensaje de **equipo recibido** no da garantía: dice qué deja el cliente (SIM, memoria,
+  accesorios), cómo se revisó el equipo, qué se le va a hacer y de qué no responde el taller si
+  llegó mojado, golpeado o sin encender. La garantía sale en los mensajes de listo y entregado.
+  Todas las ventanas que salen desde abajo tienen una **X** para cerrarlas sin enviar nada.
+- **Repuestos** (menú propio y dentro de cada orden): qué se compró o pidió, cuánto costó, dónde,
+  a quién, si se pagó de una o quedó **apartado** (con fecha de pago, por defecto el último día
+  del mes) y fotos de evidencia. El técnico que sale a comprarlo lo registra desde la calle por
+  Tailscale y les llega a los del taller. Muestra lo pendiente por pagar (con aviso un día antes),
+  lo invertido frente a lo cobrado por día, semana, mes, trimestre y año, con gráfica y
+  porcentaje de ganancia, y la ganancia de cada orden descontando sus repuestos.
+- **Avisos**: repuestos apartados por pagar, equipos que pasaron la fecha estimada, demorados y
+  listos que no se recogen.
 - **Celulares vendidos**: modelo, IMEI, estado, fotos de entrega, garantía (días y condiciones),
   precio, costo opcional, comprador y mensaje de venta. Muestra el total y la ganancia del mes.
 - **Abonos**, saldo y ganancia por orden.

@@ -65,3 +65,102 @@ export function resumen({ ordenes = [], eventos = [], ventas = [] }, desde, hast
 }
 
 export { DIA };
+
+// ====================== REPUESTOS ======================
+// Lo invertido en repuestos, lo que falta pagar de lo apartado y la ganancia del taller.
+
+/** Último día del mes de `ms`, a las 6 p. m. (fecha de pago por defecto de un repuesto apartado). */
+export function finDeMes(ms = Date.now()) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth() + 1, 0, 18, 0, 0, 0).getTime();
+}
+
+/** Inicio del periodo que contiene `ms`: 'dia', 'semana' (lunes), 'mes', 'trimestre' o 'anio'. */
+export function inicioDe(tipo, ms) {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  if (tipo === 'semana') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  if (tipo === 'mes') d.setDate(1);
+  if (tipo === 'trimestre') { d.setDate(1); d.setMonth(d.getMonth() - (d.getMonth() % 3)); }
+  if (tipo === 'anio') { d.setDate(1); d.setMonth(0); }
+  return d.getTime();
+}
+
+/** Inicio del periodo siguiente (o anterior con paso -1). */
+export function moverPeriodo(tipo, inicio, paso = 1) {
+  const d = new Date(inicio);
+  if (tipo === 'dia') d.setDate(d.getDate() + paso);
+  else if (tipo === 'semana') d.setDate(d.getDate() + 7 * paso);
+  else if (tipo === 'mes') d.setMonth(d.getMonth() + paso);
+  else if (tipo === 'trimestre') d.setMonth(d.getMonth() + 3 * paso);
+  else d.setFullYear(d.getFullYear() + paso);
+  return d.getTime();
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+export function etiquetaPeriodo(tipo, inicio) {
+  const d = new Date(inicio);
+  if (tipo === 'dia' || tipo === 'semana') return `${d.getDate()} ${MESES_CORTOS[d.getMonth()]}`;
+  if (tipo === 'mes') return MESES_CORTOS[d.getMonth()];
+  if (tipo === 'trimestre') return `T${Math.floor(d.getMonth() / 3) + 1} ${String(d.getFullYear()).slice(2)}`;
+  return String(d.getFullYear());
+}
+
+const vivos = (l) => l.filter((r) => !r.borrado);
+const costo = (r) => Number(r.costo) || 0;
+
+/** ¿Este repuesto apartado falta por pagar? */
+export const porPagar = (r) => !r.borrado && r.modalidad === 'apartado' && !r.pagado;
+
+/** Apartados sin pagar, del que vence primero al último, con los días que faltan (negativo = vencido). */
+export function pendientesDePago(repuestos, ahora = Date.now()) {
+  return vivos(repuestos).filter(porPagar)
+    .map((r) => ({ ...r, dias: Math.ceil(((r.fecha_pago || finDeMes(r.fecha)) - ahora) / DIA) }))
+    .sort((a, b) => (a.fecha_pago || 0) - (b.fecha_pago || 0));
+}
+
+/** Apartados que hay que recordar: vencen en un día o menos, o ya vencieron. */
+export function recordarPagos(repuestos, ahora = Date.now()) {
+  return pendientesDePago(repuestos, ahora).filter((r) => (r.fecha_pago || finDeMes(r.fecha)) - ahora <= DIA);
+}
+
+/**
+ * Resumen de un periodo [desde, hasta):
+ * invertido en repuestos, cobrado a clientes, ganancia (cobrado − invertido) y su porcentaje.
+ */
+export function resumenRepuestos({ repuestos = [], eventos = [], ordenes = [] }, desde, hasta) {
+  const en = (t) => t >= desde && t < hasta;
+  const lista = vivos(repuestos).filter((r) => en(r.fecha)).sort((a, b) => b.fecha - a.fecha);
+  const invertido = lista.reduce((s, r) => s + costo(r), 0);
+  const ids = new Set(vivos(ordenes).map((o) => o.id));
+  const cobrado = pagos(eventos).filter((p) => en(p.fecha) && (!ids.size || ids.has(p.orden_id))).reduce((s, p) => s + p.monto, 0);
+  const ganancia = cobrado - invertido;
+  return {
+    lista, invertido, cobrado, ganancia,
+    porcentaje: cobrado > 0 ? Math.round((ganancia / cobrado) * 100) : null,
+    apartado: lista.filter((r) => r.modalidad === 'apartado').reduce((s, r) => s + costo(r), 0),
+    contado: lista.filter((r) => r.modalidad !== 'apartado').reduce((s, r) => s + costo(r), 0),
+    porProveedor: contar(lista.map((r) => [r.proveedor || 'Sin anotar', costo(r)])),
+  };
+}
+
+/** Serie para la gráfica: los últimos `n` periodos (el actual de último). */
+export function serieRepuestos(datos, tipo, n, ahora = Date.now()) {
+  const out = [];
+  let ini = inicioDe(tipo, ahora);
+  for (let i = 0; i < n; i++) {
+    const fin = moverPeriodo(tipo, ini, 1);
+    const r = resumenRepuestos(datos, ini, fin);
+    out.unshift({ inicio: ini, etiqueta: etiquetaPeriodo(tipo, ini), invertido: r.invertido, cobrado: r.cobrado, ganancia: r.ganancia, porcentaje: r.porcentaje });
+    ini = moverPeriodo(tipo, ini, -1);
+  }
+  return out;
+}
+
+/** Margen de una orden: lo que vale menos lo invertido (campo de la orden + repuestos vinculados). */
+export function margenOrden(o, repuestos = []) {
+  const rep = vivos(repuestos).filter((r) => r.orden_id === o.id).reduce((s, r) => s + costo(r), 0);
+  const inv = (Number(o.invertido) || 0) + rep;
+  const monto = Number(o.monto) || 0;
+  return { repuestos: rep, invertido: inv, ganancia: monto - inv, porcentaje: monto > 0 ? Math.round(((monto - inv) / monto) * 100) : null };
+}

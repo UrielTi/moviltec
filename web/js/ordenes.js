@@ -10,23 +10,13 @@ import { $, $$, esc, toast, hoja, confirmar, pedirTexto, comprimir, tiempoRelati
 import { dibujador, mostrar as mostrarPatron } from './patron.js';
 import { panelFirma } from './firma.js';
 import { clavePIN, titulo } from './app.js';
+import { formRepuesto, listaRepuestos, activarLista } from './repuestos.js';
+import { margenOrden } from './metricas.js';
 
 const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
 const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo'];
 const ACCESORIOS = ['Cargador', 'Cable', 'Estuche', 'Vidrio templado', 'Caja', 'Lápiz'];
-const CHEQUEO = [
-  ['enciende', 'Enciende', ['Sí', 'No', 'A veces']],
-  ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen']],
-  ['tactil', 'Táctil', ['Bien', 'Falla', 'No se pudo probar']],
-  ['golpes', 'Golpes / marco', ['Sin golpes', 'Golpes leves', 'Golpes fuertes', 'Doblado']],
-  ['tapa', 'Tapa trasera', ['Bien', 'Rayada', 'Rota']],
-  ['humedad', 'Humedad', ['No', 'Sí, mojado', 'Indicador activado']],
-  ['camaras', 'Cámaras', ['Bien', 'Falla', 'No se pudo probar']],
-  ['carga', 'Carga', ['Bien', 'No carga', 'Intermitente']],
-  ['botones', 'Botones', ['Bien', 'Falla']],
-  ['senal', 'Señal / SIM', ['Bien', 'Sin señal', 'No se pudo probar']],
-  ['cuenta', 'Cuenta iCloud / Google', ['No tiene', 'Activa (cliente da acceso)', 'Activa sin acceso', 'No sabe']],
-];
+const { CHEQUEO } = M;
 const PASOS = ['Cliente', 'Equipo', 'Estado', 'Desbloqueo', 'Falla y valor', 'Firma'];
 
 function chips(nombre, opciones, valor, multiple = false) {
@@ -241,6 +231,7 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
     if (leerChips(el, 'r_humedad').startsWith('Sí') || leerChips(el, 'r_humedad').startsWith('Indicador')) extra.push('Equipo mojado: el daño por líquido puede avanzar durante la revisión. No hay garantía sobre fallas distintas a la reparada y el equipo podría no volver a encender.');
     if (leerChips(el, 'r_enciende') === 'No') extra.push('El equipo no enciende: no fue posible revisar pantalla, cámaras, táctil ni otras funciones al recibirlo.');
     if (leerChips(el, 'tipo') === 'diagnostico') extra.push('Solo diagnóstico: el cliente decide si autoriza la reparación después de conocer el valor.');
+    if (/leves|fuertes|doblado/i.test(leerChips(el, 'r_golpes')) || leerChips(el, 'r_pantalla') === 'Rota' || leerChips(el, 'r_tapa') === 'Rota') extra.push('Equipo golpeado: al abrirlo pueden aparecer daños ocultos. El taller no responde por fallas causadas por esos golpes.');
     if (leerChips(el, 'r_cuenta') === 'Activa sin acceso') extra.push('El equipo tiene una cuenta iCloud o Google activa sin acceso: algunas pruebas no se pueden hacer y el taller no responde por bloqueos de la cuenta.');
     return [...puntos(cfg.condiciones_ingreso), ...extra, ...puntos(cfg.garantia_condiciones).map((t) => 'Garantía: ' + t)];
   };
@@ -380,7 +371,9 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   const eq = [o.equipo?.marca, o.equipo?.modelo, o.equipo?.color].filter(Boolean).join(' ');
   const rec = o.recepcion || {};
   const recTxt = CHEQUEO.filter(([k]) => rec[k]).map(([k, t]) => `<li><span>${t}</span><b class="${/rota|no|mojado|activ|falla|golpes f|doblado|sin/i.test(rec[k]) && !/^no$|no tiene/i.test(rec[k]) ? 'naranja' : ''}">${esc(rec[k])}</b></li>`).join('');
-  const ganancia = o.invertido != null && o.invertido !== '' ? (Number(o.monto) || 0) - Number(o.invertido) : null;
+  const reps = (await N.lista('repuestos')).filter((r) => r.orden_id === id).sort((a, b) => b.fecha - a.fecha);
+  const mg = margenOrden(o, reps);
+  const conInversion = reps.length || (o.invertido != null && o.invertido !== '');
 
   el.innerHTML = `
     <div class="cabecera-orden">
@@ -425,10 +418,15 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
         <dt>Valor</dt><dd>${o.monto ? M.pesos(o.monto) : 'Por definir'}</dd>
         <dt>Abono</dt><dd>${M.pesos(o.abono)}</dd>
         <dt>Saldo</dt><dd class="${M.saldo(o) ? 'naranja' : ''}">${M.pesos(M.saldo(o))}</dd>
-        ${o.invertido != null && o.invertido !== '' ? `<dt>Invertido</dt><dd>${M.pesos(o.invertido)}</dd><dt>Ganancia</dt><dd>${M.pesos(ganancia)}</dd>` : ''}
+        ${conInversion ? `<dt>Invertido${reps.length ? ' (con repuestos)' : ''}</dt><dd>${M.pesos(mg.invertido)}</dd><dt>Ganancia</dt><dd class="${mg.ganancia < 0 ? 'rojo' : ''}">${M.pesos(mg.ganancia)}${mg.porcentaje != null ? ` · ${mg.porcentaje}%` : ''}</dd>` : ''}
         <dt>Garantía</dt><dd>${Number(o.garantia_dias) || 0} días</dd>
       </dl>
       ${M.saldo(o) > 0 && o.estado !== 'entregado' ? '<button class="btn sec chico" id="b-abono">Registrar abono</button>' : ''}
+    </div>
+    <div class="tarjeta-plana" id="o-reps">
+      <div class="t-fila"><h3>Repuestos</h3><button class="btn chico" id="b-repuesto">+ Repuesto</button></div>
+      ${listaRepuestos(reps, { conOrden: false })}
+      ${reps.length ? `<p class="sec chico">Total en repuestos: ${M.pesos(mg.repuestos)}</p>` : '<p class="sec chico">Si sales a comprarlo, regístralo aquí: cuánto costó, dónde, a quién y la foto. Les llega a los del taller.</p>'}
     </div>
     <div class="tarjeta-plana">
       <h3>Fotos</h3>
@@ -459,6 +457,8 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     vistaOrden(el, id);
   });
 
+  activarLista($('#o-reps', el), () => vistaOrden(el, id));
+  $('#b-repuesto', el).addEventListener('click', async () => { if (await formRepuesto({ orden: o })) vistaOrden(el, id); });
   $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
   $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
   $('#b-entregar', el)?.addEventListener('click', () => entregar(o, () => vistaOrden(el, id)));

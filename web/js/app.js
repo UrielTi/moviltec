@@ -7,6 +7,8 @@ import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
+import { vistaRepuestos, tarjetaPagoRepuesto, recordarPagos, activarPagos } from './repuestos.js';
+import { pendientesDePago } from './metricas.js';
 
 const vista = () => $('#vista');
 
@@ -74,7 +76,7 @@ function pintarSync() {
 }
 
 function marcarNav(ruta) {
-  $$('.nav a').forEach((a) => a.classList.toggle('activo', ruta.startsWith(a.dataset.r)));
+  $$('.nav a').forEach((a) => a.classList.toggle('activo', a.dataset.r === '/' ? ruta === '/' : ruta.startsWith(a.dataset.r)));
 }
 
 export function titulo(t, atras = false) {
@@ -106,6 +108,7 @@ async function router() {
     if (partes[0] === 'venta') return await vistaVenta(vista(), partes[1]);
     if (partes[0] === 'ajustes') return await vistaAjustes();
     if (partes[0] === 'metricas') return await vistaMetricas();
+    if (partes[0] === 'repuestos') return await vistaRepuestos(vista());
     location.hash = '#/';
   } catch (e) {
     console.error(e);
@@ -122,7 +125,9 @@ async function vistaInicio() {
   const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
   const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo').length;
   const listos = ordenes.filter((o) => o.estado === 'listo').length;
+  const pagar = recordarPagos(await N.lista('repuestos'), N.ahora());
   vista().innerHTML = `
+    ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < N.ahora()) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
     <div class="stats">
       <a href="#/" data-f="activos" class="stat">${enTaller}<small>En taller</small></a>
       <a href="#/avisos" class="stat ${av.atrasadas.length ? 'alerta' : ''}">${av.atrasadas.length}<small>Atrasados</small></a>
@@ -183,10 +188,16 @@ async function vistaAvisos() {
   const seccion = (t, lista, plantilla, ayuda) => `<h2 class="seccion">${t} <span class="cuenta">${lista.length}</span></h2>
     <p class="sec chico">${ayuda}</p>
     ${lista.length ? lista.map((o) => `<div class="aviso">${tarjetaOrden(o, plantilla === 'demora')}<button class="btn chico" data-avisar="${esc(o.id)}" data-p="${plantilla}">${icono('wa')} Avisar al cliente</button></div>`).join('') : '<div class="vacio chico">Nada pendiente.</div>'}`;
+  const pend = pendientesDePago(await N.lista('repuestos'), N.ahora());
+  const pagar = recordarPagos(pend, N.ahora());
   vista().innerHTML =
+    (pagar.length ? `<h2 class="seccion">Repuestos por pagar <span class="cuenta">${pagar.length}</span></h2>
+    <p class="sec chico">Apartados que vencen mañana o ya vencieron. Total pendiente de todos los apartados: ${esc(pesos(pend.reduce((t, r) => t + (Number(r.costo) || 0), 0)))}.</p>
+    ${pagar.map(tarjetaPagoRepuesto).join('')}` : '') +
     seccion('Pasaron el tiempo estimado', av.atrasadas, 'demora', 'Avísale al cliente que va a tardar más y ponle una nueva fecha.') +
     seccion('Demorados', av.demoradas, 'demora', 'Equipos marcados como demorados (con su motivo).') +
     seccion(`Listos sin recoger (más de ${cfg.dias_recordatorio} días)`, av.sinRecoger, 'listo', `Recuérdale al cliente que lo recoja. Pasados ${cfg.dias_abandono} días aplica la política de equipos no recogidos.`);
+  activarPagos(vista(), () => router());
   vista().addEventListener('click', async (e) => {
     const b = e.target.closest('[data-avisar]');
     if (!b) return;
@@ -205,7 +216,7 @@ async function vistaAjustes() {
   const cfg = await N.config();
   const e = N.estado;
   const rechazados = [];
-  for (const t of ['ordenes', 'ventas', 'eventos', 'fotos']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
+  for (const t of ['ordenes', 'ventas', 'eventos', 'fotos', 'repuestos']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
   const campo = (k, t, tipo = 'text', extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" type="${tipo}" value="${esc(cfg[k] ?? '')}" ${extra}></label>`;
   vista().innerHTML = `
     <form id="f-taller" class="tarjeta-plana pila">

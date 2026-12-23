@@ -28,9 +28,11 @@ for (const p of Object.keys(M.PLANTILLAS)) {
       assert.ok(t.includes('24 de diciembre'));
       assert.ok(t.includes('$200.000'), 'falta saldo');
     }
-    if (p !== 'no_reparable') {
+    if (['listo', 'entregado'].includes(p)) {
       assert.ok(t.includes('60 días'), 'falta garantía');
       assert.ok(t.includes('No cubre golpes'));
+    } else {
+      assert.ok(!t.includes('Garantía'), `"${p}" no debe dar garantía todavía`);
     }
   });
 }
@@ -112,6 +114,9 @@ test('avisos: atrasados, demorados y listos sin recoger', () => {
   assert.deepEqual(a.atrasadas.map((o) => o.id), [1]);
   assert.deepEqual(a.sinRecoger.map((o) => o.id), [3]);
   assert.deepEqual(a.demoradas.map((o) => o.id), [7]);
+  const b = M.avisos([...os, { id: 8, estado: 'demorado', fecha_estimada: ahora - dia }], ahora, 3);
+  assert.deepEqual(b.atrasadas.map((o) => o.id), [1, 8]);
+  assert.deepEqual(b.demoradas.map((o) => o.id), [7, 8], 'un demorado atrasado también sale en Demorados');
 });
 
 test('formato de pesos colombianos', () => {
@@ -155,4 +160,17 @@ test('el cliente recibe las condiciones y la garantía punto por punto', () => {
   const entregado = M.mensajeOrden('entregado', { ...orden, entregado_en: Date.now() }, t);
   assert.ok(entregado.includes('• La garantía es solamente por el repuesto cambiado y no cubre display, táctil ni flex.'));
   assert.ok(M.mensajeOrden('listo', orden, t).includes('Pasados 30 días no nos hacemos responsables'));
+});
+
+test('recibido: qué deja, cómo llegó, qué se le hará y de qué no respondemos (sin garantía)', () => {
+  const o = { ...orden, estado: 'recibido', sim: 'Deja SIM', memoria: 'No deja', accesorios: ['Cargador'],
+    recepcion: { enciende: 'Sí', pantalla: 'Rota', humedad: 'Sí, mojado', golpes: 'Golpes fuertes', observaciones: 'Rayón en la cámara' },
+    diagnostico: 'Cambio de pantalla' };
+  const t = M.mensajeOrden('recibido', o, taller);
+  for (const s of ['*Por qué lo trae:* Pantalla rota', 'SIM: Deja SIM', 'Memoria: No deja', 'Accesorios: Cargador', 'Pantalla: Rota',
+    'Humedad: Sí, mojado', 'Golpes / marco: Golpes fuertes', 'Observaciones: Rayón en la cámara', '*Lo que vamos a hacer:* Cambio de pantalla',
+    'llegó *mojado*', 'llegó *golpeado*']) assert.ok(t.includes(s), `falta "${s}"`);
+  assert.ok(!t.includes('Garantía') && !t.includes('60 días'));
+  const sano = M.mensajeOrden('recibido', { ...orden, estado: 'recibido', recepcion: { humedad: 'No', golpes: 'Sin golpes' } }, taller);
+  assert.ok(!sano.includes('mojado') && !sano.includes('golpeado') && sano.includes('SIM: No deja'));
 });

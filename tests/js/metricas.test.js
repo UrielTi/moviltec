@@ -96,3 +96,64 @@ test('direcciones del PC para sincronizar: Wi-Fi del taller y Tailscale, sin rep
   );
   assert.deepEqual(candidatosServidor('', 'https://10.0.0.2:8781', 'no-es-lista'), ['https://10.0.0.2:8781']);
 });
+
+// ---------- repuestos ----------
+import { finDeMes, inicioDe, moverPeriodo, pendientesDePago, recordarPagos, resumenRepuestos, serieRepuestos, margenOrden } from '../../web/js/metricas.js';
+
+test('el apartado se paga por defecto al final del mes', () => {
+  const f = new Date(finDeMes(new Date(2026, 1, 10, 9).getTime()));
+  assert.deepEqual([f.getFullYear(), f.getMonth(), f.getDate()], [2026, 1, 28]);
+  const d = new Date(finDeMes(new Date(2026, 11, 31, 20).getTime()));
+  assert.deepEqual([d.getMonth(), d.getDate()], [11, 31]);
+});
+
+test('periodos de día, semana, mes, trimestre y año', () => {
+  const t = new Date(2026, 7, 13, 15).getTime();   // jueves 13 de agosto
+  assert.equal(new Date(inicioDe('semana', t)).getDate(), 10);
+  assert.equal(new Date(inicioDe('trimestre', t)).getMonth(), 6);
+  assert.equal(new Date(inicioDe('anio', t)).getMonth(), 0);
+  assert.equal(new Date(moverPeriodo('trimestre', inicioDe('trimestre', t), -1)).getMonth(), 3);
+});
+
+const D = 86400000;
+const ahora = new Date(2026, 11, 20, 12).getTime();
+const repuestos = [
+  { id: 'r1', orden_id: 'o1', descripcion: 'Pantalla', costo: 100000, modalidad: 'contado', fecha: ahora - 2 * 3600e3, proveedor: 'Monterrey' },
+  { id: 'r2', orden_id: 'o2', descripcion: 'Batería', costo: 40000, modalidad: 'apartado', fecha: ahora - 3 * D, fecha_pago: ahora + 12 * 3600e3, proveedor: 'Monterrey' },
+  { id: 'r3', orden_id: 'o2', descripcion: 'Flex', costo: 20000, modalidad: 'apartado', fecha: ahora - 40 * D, fecha_pago: ahora + 10 * D, proveedor: 'San Andresito' },
+  { id: 'r4', orden_id: 'o1', descripcion: 'Pagado', costo: 30000, modalidad: 'apartado', fecha: ahora - 5 * D, fecha_pago: ahora - D, pagado: true },
+  { id: 'r5', orden_id: 'o1', descripcion: 'Borrado', costo: 999999, modalidad: 'contado', fecha: ahora, borrado: 1 },
+];
+const ordenes = [{ id: 'o1', monto: 250000, invertido: 10000 }, { id: 'o2', monto: 90000 }];
+const eventos = [{ orden_id: 'o1', pago_monto: 250000, fecha: ahora - 3600e3 }, { orden_id: 'o2', pago_monto: 50000, fecha: ahora - 25 * D }];
+
+test('pendientes por pagar y recordatorio un día antes', () => {
+  assert.deepEqual(pendientesDePago(repuestos, ahora).map((r) => r.id), ['r2', 'r3']);
+  assert.deepEqual(recordarPagos(repuestos, ahora).map((r) => r.id), ['r2']);
+  assert.deepEqual(recordarPagos(repuestos, ahora + 11 * D).map((r) => r.id), ['r2', 'r3']);   // vencidos también
+});
+
+test('invertido, cobrado y porcentaje de ganancia del periodo', () => {
+  const dia = inicioDe('dia', ahora);
+  const r = resumenRepuestos({ repuestos, eventos, ordenes }, dia, dia + D);
+  assert.equal(r.invertido, 100000);
+  assert.equal(r.cobrado, 250000);
+  assert.equal(r.ganancia, 150000);
+  assert.equal(r.porcentaje, 60);
+  const mes = resumenRepuestos({ repuestos, eventos, ordenes }, inicioDe('mes', ahora), moverPeriodo('mes', inicioDe('mes', ahora)));
+  assert.equal(mes.invertido, 170000);   // r1 + r2 + r4, sin el borrado ni el de hace 40 días
+  assert.equal(mes.apartado, 70000);
+  assert.deepEqual(mes.porProveedor[0], { nombre: 'Monterrey', n: 140000 });
+  const vacio = resumenRepuestos({ repuestos: [], eventos: [], ordenes }, 0, 1);
+  assert.equal(vacio.porcentaje, null);
+});
+
+test('serie para la gráfica y margen de cada orden', () => {
+  const s = serieRepuestos({ repuestos, eventos, ordenes }, 'mes', 3, ahora);
+  assert.equal(s.length, 3);
+  assert.equal(s[2].etiqueta, 'dic');
+  assert.equal(s[2].invertido, 170000);
+  assert.equal(s[1].invertido, 20000);
+  assert.equal(s[1].cobrado, 50000);
+  assert.deepEqual(margenOrden(ordenes[0], repuestos), { repuestos: 130000, invertido: 140000, ganancia: 110000, porcentaje: 44 });
+});

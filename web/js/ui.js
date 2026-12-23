@@ -19,7 +19,7 @@ export function toast(texto, tipo = '') {
 export function hoja(html, { alCerrar } = {}) {
   const fondo = document.createElement('div');
   fondo.className = 'hoja-fondo';
-  fondo.innerHTML = `<div class="hoja" role="dialog" aria-modal="true"><div class="hoja-asa"></div>${html}</div>`;
+  fondo.innerHTML = `<div class="hoja" role="dialog" aria-modal="true"><div class="hoja-asa"></div><button type="button" class="hoja-x" data-cerrar aria-label="Cerrar">×</button>${html}</div>`;
   document.body.appendChild(fondo);
   requestAnimationFrame(() => fondo.classList.add('ver'));
   const cerrar = () => {
@@ -118,6 +118,7 @@ export const ICONOS = {
   sync: '<path d="M20 11a8 8 0 0 0-14.7-4.3M4 13a8 8 0 0 0 14.7 4.3"/><path d="M20 4v5h-5M4 20v-5h5"/>',
   reloj: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  repuestos: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
 };
 export function icono(nombre, clase = '') {
   return `<svg class="ico ${clase}" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[nombre] || ''}</svg>`;

@@ -156,6 +156,38 @@ class PruebasServidor(unittest.TestCase):
         entrada = next(s for s in log if s["dispositivo"] == a.disp["id"] and s["aplicados"] == 6)
         self.assertEqual(entrada["detalle"]["nuevos_por_tabla"]["ordenes"], 5)
 
+    def test_repuesto_comprado_afuera_llega_al_taller(self):
+        """Un técnico compra el repuesto lejos del taller (por Tailscale) y el mostrador lo ve con su foto."""
+        taller, tecnico = self.nuevo_celular("Mostrador"), self.nuevo_celular("Técnico en la calle")
+        oid = f"{taller.disp['letra']}orden-rep"
+        taller.guardar("ordenes", oid, orden("Laura Gómez", numero="A-0099"))
+        todo = lambda c: [c.sincronizar() for _ in range(20) if c.sincronizar()["mas"]]
+        taller.sincronizar(); todo(tecnico)
+        self.assertIn(("ordenes", oid), tecnico.local, "el técnico ve la orden completa")
+        rid = f"{tecnico.disp['letra']}rep1"
+        tecnico.guardar("repuestos", rid, {"orden_id": oid, "orden_numero": "A-0099", "descripcion": "Pantalla A52 OLED",
+                                           "costo": 120000, "proveedor": "Centro comercial Monterrey", "vendedor": "Local 204 - Andrés",
+                                           "modalidad": "apartado", "fecha": 1000, "fecha_pago": 2000, "pagado": False})
+        tecnico.guardar("eventos", f"{tecnico.disp['letra']}evrep1", {"orden_id": oid, "tipo": "repuesto", "texto": "Repuesto: Pantalla A52 OLED"})
+        foto = b"\xff\xd8\xff evidencia"
+        st, _ = tecnico.pedir("PUT", f"/api/fotos/{tecnico.disp['letra']}fotorep1", foto, "image/jpeg")
+        self.assertIn(st, (200, 201))
+        tecnico.guardar("fotos", f"{tecnico.disp['letra']}fotorep1", {"ref_tabla": "repuestos", "ref_id": rid, "tipo": "evidencia"})
+        d = tecnico.sincronizar()
+        self.assertEqual(d["rechazados"], [])
+        todo(taller)
+        r = taller.local[("repuestos", rid)]
+        self.assertEqual((r["datos"]["costo"], r["datos"]["modalidad"], r["datos"]["vendedor"]), (120000, "apartado", "Local 204 - Andrés"))
+        self.assertIn(("fotos", f"{tecnico.disp['letra']}fotorep1"), taller.local)
+        st, b = taller.pedir("GET", f"/api/fotos/{tecnico.disp['letra']}fotorep1")
+        self.assertEqual((st, b), (200, foto))
+        # se paga el apartado desde el taller y le llega al técnico
+        taller.guardar("repuestos", rid, {**r["datos"], "pagado": True, "pagado_en": 3000})
+        taller.sincronizar(); todo(tecnico)
+        self.assertTrue(tecnico.local[("repuestos", rid)]["datos"]["pagado"])
+        fila = self.est.base.con.execute("SELECT orden_numero, costo, pagado FROM v_repuestos WHERE id=?", (rid,)).fetchone()
+        self.assertEqual(tuple(fila), ("A-0099", 120000, 1))
+
     def test_reenviar_no_duplica(self):
         a = self.nuevo_celular()
         rid = a.disp["letra"] + "dup1"
@@ -327,6 +359,24 @@ class PruebasDatos(unittest.TestCase):
             validar("fotos", {"tipo": "firma"})
         with self.assertRaises(ErrorDatos):
             validar("ordenes", [1, 2])
+
+    def test_validacion_de_repuestos(self):
+        base = {"descripcion": "Batería", "costo": 50000, "modalidad": "contado", "orden_id": "A1"}
+        validar("repuestos", base)
+        validar("repuestos", {**base, "modalidad": "apartado", "fecha_pago": 123})
+        validar("repuestos", {**base, "modalidad": "apartado", "pagado": True, "pagado_en": 5})
+        casos = [
+            ({**base, "descripcion": " "}, "descripción"),
+            ({**base, "costo": None}, "costo"),
+            ({**base, "costo": -1}, "costo"),
+            ({**base, "modalidad": "fiado"}, "modalidad"),
+            ({**base, "modalidad": "apartado"}, "fecha"),
+        ]
+        for datos, palabra in casos:
+            with self.subTest(palabra=palabra):
+                with self.assertRaises(ErrorDatos) as ctx:
+                    validar("repuestos", datos)
+                self.assertIn(palabra, str(ctx.exception))
 
     def test_letras(self):
         self.assertEqual([letra_para(i) for i in (0, 1, 25, 26, 27, 51, 52)], ["A", "B", "Z", "AA", "AB", "AZ", "BA"])

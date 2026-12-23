@@ -22,7 +22,8 @@ import threading
 import time
 from pathlib import Path
 
-TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config")
+TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos")
+MODALIDADES = ("contado", "apartado")
 ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
            "demorado", "listo", "entregado", "no_reparable")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -59,6 +60,13 @@ CREATE VIEW IF NOT EXISTS v_ventas AS SELECT id,
   json_extract(datos,'$.imei') AS imei, json_extract(datos,'$.precio') AS precio,
   json_extract(datos,'$.costo') AS costo, json_extract(datos,'$.comprador.nombre') AS comprador,
   json_extract(datos,'$.fecha') AS fecha, actualizado, por FROM registros WHERE tabla='ventas' AND borrado=0;
+CREATE VIEW IF NOT EXISTS v_repuestos AS SELECT id,
+  json_extract(datos,'$.orden_id') AS orden_id, json_extract(datos,'$.orden_numero') AS orden_numero,
+  json_extract(datos,'$.descripcion') AS descripcion, json_extract(datos,'$.costo') AS costo,
+  json_extract(datos,'$.proveedor') AS proveedor, json_extract(datos,'$.vendedor') AS vendedor,
+  json_extract(datos,'$.modalidad') AS modalidad, json_extract(datos,'$.fecha') AS fecha,
+  json_extract(datos,'$.fecha_pago') AS fecha_pago, json_extract(datos,'$.pagado') AS pagado,
+  json_extract(datos,'$.pagado_en') AS pagado_en, actualizado, por FROM registros WHERE tabla='repuestos' AND borrado=0;
 """
 
 
@@ -125,6 +133,19 @@ def validar(tabla: str, datos) -> None:
         if not str(datos.get("modelo", "")).strip():
             raise ErrorDatos("la venta necesita el modelo")
         for c in ("precio", "costo"):
+            _num(datos, c)
+    elif tabla == "repuestos":
+        # repuesto comprado o pedido para una reparación (quién lo vendió, dónde, cuánto y cómo se paga)
+        if not str(datos.get("descripcion", "")).strip():
+            raise ErrorDatos("el repuesto necesita una descripción")
+        if datos.get("costo") in (None, ""):
+            raise ErrorDatos("el repuesto necesita el costo")
+        _num(datos, "costo")
+        if datos.get("modalidad") not in MODALIDADES:
+            raise ErrorDatos("la modalidad del repuesto debe ser contado o apartado")
+        if datos.get("modalidad") == "apartado" and not datos.get("pagado") and not datos.get("fecha_pago"):
+            raise ErrorDatos("el repuesto apartado necesita la fecha en que se debe pagar")
+        for c in ("fecha", "fecha_pago", "pagado_en"):
             _num(datos, c)
 
 

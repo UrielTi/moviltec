@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import actualizador  # noqa: E402
 import certs  # noqa: E402
 from datos import Base, ErrorDatos  # noqa: E402
 
@@ -30,7 +31,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -69,6 +70,16 @@ class Estado:
         self.puerto_https = PUERTO_HTTPS
         self.codigo: str | None = None
         self.codigo_hora = 0.0
+        self.salir = threading.Event()        # el actualizador pide reiniciar
+        self.actualizacion = None             # última consulta a GitHub (se guarda 1 hora)
+        self.actualizacion_hora = 0.0
+        self.actualizando = False
+
+    def buscar_actualizacion(self, forzar=False) -> dict:
+        if forzar or not self.actualizacion or time.time() - self.actualizacion_hora > 3600:
+            self.actualizacion = actualizador.buscar(VERSION)
+            self.actualizacion_hora = time.time()
+        return self.actualizacion
 
     def codigo_vigente(self) -> str:
         if not self.codigo or time.time() - self.codigo_hora > 10 * 60:
@@ -164,6 +175,11 @@ def crear_manejador(est: Estado):
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
                     return self._json(200, self._estado_admin())
+                if p == "/api/admin/actualizacion":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    forzar = "forzar" in parse_qs(u.query)
+                    return self._json(200, {**est.buscar_actualizacion(forzar), "actual": VERSION})
                 if p == "/ca.crt":
                     ca = est.certs / "moviltec-ca.crt"
                     if not ca.exists():
@@ -206,6 +222,23 @@ def crear_manejador(est: Estado):
                         return self._json(403, {"error": "Solo desde el PC"})
                     est.codigo = None
                     return self._json(200, self._estado_admin())
+                if p == "/api/admin/actualizar":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    if est.actualizando:
+                        return self._json(409, {"error": "Ya se está actualizando"})
+                    info = est.buscar_actualizacion(forzar=True)
+                    if not info.get("hay"):
+                        return self._json(400, {"error": info.get("error") or "Ya tienes la última versión"})
+                    est.actualizando = True
+                    try:
+                        cambiados = actualizador.descargar_e_instalar(info["etiqueta"], RAIZ)
+                    except Exception as e:  # noqa: BLE001
+                        est.actualizando = False
+                        return self._json(500, {"error": f"No se pudo actualizar: {e}. Moviltec sigue igual."})
+                    # responder primero y luego cerrar: iniciar.bat lo abre de nuevo con la versión nueva
+                    threading.Timer(0.8, est.salir.set).start()
+                    return self._json(200, {"ok": True, "version": info["version"], "cambiados": len(cambiados)})
                 if p.startswith("/api/admin/revocar/"):
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
@@ -278,7 +311,14 @@ class ServidorHilos(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def _escuchar(manejador, puerto: int, max_intentos: int = 20) -> ServidorHilos:
+def _escuchar(manejador, puerto: int, max_intentos: int = 20, esperar: float = 0) -> ServidorHilos:
+    # tras actualizar, el proceso anterior acaba de soltar el puerto: esperarlo para no cambiar la dirección
+    fin = time.time() + esperar
+    while time.time() < fin:
+        try:
+            return ServidorHilos(("0.0.0.0", puerto), manejador)
+        except OSError:
+            time.sleep(0.5)
     for i in range(max_intentos):
         try:
             return ServidorHilos(("0.0.0.0", puerto + i * 2), manejador)
@@ -288,10 +328,10 @@ def _escuchar(manejador, puerto: int, max_intentos: int = 20) -> ServidorHilos:
 
 
 def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: int = PUERTO_HTTPS,
-            usar_https: bool = True) -> tuple[Estado, list[ServidorHilos]]:
+            usar_https: bool = True, esperar_puertos: float = 0) -> tuple[Estado, list[ServidorHilos]]:
     est = Estado(carpeta_datos)
     manejador = crear_manejador(est)
-    srv_http = _escuchar(manejador, puerto_http)
+    srv_http = _escuchar(manejador, puerto_http, esperar=esperar_puertos)
     est.puerto_http = srv_http.server_address[1]
     servidores = [srv_http]
     if usar_https:
@@ -304,7 +344,7 @@ def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: i
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(str(par[0]), str(par[1]))
-            srv_https = _escuchar(manejador, puerto_https)
+            srv_https = _escuchar(manejador, puerto_https, esperar=esperar_puertos)
             srv_https.socket = ctx.wrap_socket(srv_https.socket, server_side=True, do_handshake_on_connect=False)
             est.puerto_https = srv_https.server_address[1]
             est.https = True
@@ -320,7 +360,10 @@ def main():
     ap.add_argument("--sin-navegador", action="store_true")
     ap.add_argument("--sin-https", action="store_true")
     a = ap.parse_args()
-    est, _ = iniciar(Path(a.datos), usar_https=not a.sin_https)
+    marca = Path(a.datos) / ".reiniciando"          # viene de una actualización: no abrir otra pestaña
+    reinicio = marca.exists()
+    marca.unlink(missing_ok=True)
+    est, servidores = iniciar(Path(a.datos), usar_https=not a.sin_https, esperar_puertos=15 if reinicio else 0)
     ips = ips_locales()
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     print(f"Moviltec {VERSION} funcionando")
@@ -333,13 +376,20 @@ def main():
     if not est.https:
         print("  Aviso: sin HTTPS. Los celulares no podrán trabajar sin conexión. Instala Git para Windows (trae openssl).")
     print("Cierra esta ventana o presiona Ctrl+C para detenerlo.")
-    if not a.sin_navegador:
+    if not a.sin_navegador and not reinicio:
         webbrowser.open(f"http://127.0.0.1:{est.puerto_http}/admin")
     try:
-        while True:
-            time.sleep(3600)
+        while not est.salir.wait(1):
+            pass
     except KeyboardInterrupt:
-        pass
+        return
+    print("Actualizado. Reiniciando Moviltec...")
+    marca.parent.mkdir(parents=True, exist_ok=True)
+    marca.write_text("1")
+    for s in servidores:
+        s.shutdown()
+        s.server_close()
+    sys.exit(actualizador.REINICIAR)
 
 
 if __name__ == "__main__":

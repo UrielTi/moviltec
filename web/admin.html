@@ -37,15 +37,27 @@
   .pasos li { margin:4px 0; }
   .alerta { background:#3a1414; color:#ffb4b4; border-radius:10px; padding:10px; }
   .col { display:flex; flex-direction:column; gap:20px; }
+  #actualizar { display:flex; align-items:center; gap:14px; margin:16px 28px 0; padding:14px 18px; border-radius:14px; border:1px solid var(--naranja); background:#1f1306; max-width:1244px; }
+  #actualizar[hidden] { display:none; }
+  #actualizar .txt { flex:1; }
+  #actualizar details { color:var(--sec); font-size:.85rem; margin-top:4px; }
+  #actualizar pre { white-space:pre-wrap; font:inherit; margin:6px 0 0; }
+  .version { color:var(--sec); font-size:.85rem; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
   <img src="/iconos/icono.svg" alt="">
-  <h1>Moviltec · Panel del PC</h1>
+  <h1>Moviltec · Panel del PC <span class="version" id="version"></span></h1>
   <a class="btn" href="/" target="_blank">Abrir la app en este PC</a>
 </header>
+<div id="actualizar" hidden>
+  <div class="txt"><b id="act-titulo"></b>
+    <div class="sec chico">Tus datos, fotos y celulares emparejados no se tocan. Moviltec se cierra unos segundos y vuelve solo.</div>
+    <details id="act-notas" hidden><summary>Qué trae</summary><pre></pre></details></div>
+  <button id="act-btn">Actualizar ahora</button>
+</div>
 <main>
   <div class="col">
     <section class="caja">
@@ -121,12 +133,51 @@ async function cargar(post = false) {
   ultimoLog = primero ?? 0;
 }
 document.getElementById('nuevo').onclick = () => cargar(true);
+
+// ---------- actualizaciones (busca en GitHub al abrir el panel y cada 6 horas)
+let versionActual = null, actualizando = false;
+async function buscarActualizacion() {
+  const d = await (await fetch('/api/admin/actualizacion')).json();
+  versionActual = d.actual;
+  document.getElementById('version').textContent = 'v' + d.actual;
+  const caja = document.getElementById('actualizar');
+  caja.hidden = !d.hay;
+  if (!d.hay) return;
+  document.getElementById('act-titulo').textContent = `Hay una versión nueva: ${d.version} (tienes la ${d.actual})`;
+  const notas = document.getElementById('act-notas');
+  notas.hidden = !d.notas;
+  notas.querySelector('pre').textContent = d.notas || '';
+}
+document.getElementById('act-btn').onclick = async () => {
+  const b = document.getElementById('act-btn');
+  b.disabled = true; b.textContent = 'Descargando…';
+  actualizando = true;
+  try {
+    const r = await (await fetch('/api/admin/actualizar', { method: 'POST' })).json();
+    if (!r.ok) throw new Error(r.error);
+    b.textContent = 'Reiniciando…';
+    document.getElementById('act-titulo').textContent = `Instalando la versión ${r.version}… la página se recarga sola.`;
+    const esperada = r.version;
+    const t = setInterval(async () => {   // esperar a que Moviltec vuelva con la versión nueva
+      try {
+        const d = await (await fetch('/api/admin/actualizacion')).json();
+        if (d.actual === esperada) { clearInterval(t); location.reload(); }
+      } catch { /* todavía reiniciando */ }
+    }, 1500);
+  } catch (e) {
+    actualizando = false;
+    b.disabled = false; b.textContent = 'Actualizar ahora';
+    alert(e.message || 'No se pudo actualizar');
+  }
+};
+buscarActualizacion().catch(() => {});
+setInterval(() => { if (!actualizando) buscarActualizacion().catch(() => {}); }, 6 * 3600 * 1000);
 document.getElementById('disp').onclick = async (e) => {
   const b = e.target.closest('[data-rev]');
   if (b && confirm('¿Desconectar este celular? Tendrá que emparejarse de nuevo.')) { await fetch('/api/admin/revocar/' + b.dataset.rev, { method: 'POST' }); cargar(); }
 };
 cargar();
-setInterval(() => cargar().catch(() => {}), 4000);
+setInterval(() => { if (!actualizando) cargar().catch(() => {}); }, 4000);
 </script>
 </body>
 </html>

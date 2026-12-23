@@ -1,4 +1,4 @@
-# Moviltec · versión 1.0
+# Moviltec
 
 Sistema para un taller de reparación de celulares. El **PC** guarda la base de datos principal y
 sirve la app por la red Wi-Fi del taller, sin internet. Los **celulares** usan una app web
@@ -19,6 +19,30 @@ instalable (PWA) que trabaja sin conexión y se sincroniza sola cuando vuelve a 
 
 Pruebas: **`probar.bat`**, o `python -m unittest discover tests` y `node --test tests/js/`.
 Prueba sin conexión (con el servidor encendido): `node herramientas/probar-sin-conexion.mjs`.
+
+## Instalar en otro PC
+
+En PowerShell (necesita Git y Python 3.12; si faltan: `winget install --id Git.Git -e; winget install --id Python.Python.3.12 -e`):
+
+```powershell
+cd ~/Documents
+git clone https://github.com/UrielTi/moviltec.git Moviltec
+cd Moviltec
+./iniciar.bat
+```
+
+No pide iniciar sesión: el repositorio es público. Los datos del taller (`datos/`) nunca se suben.
+
+## Actualizaciones
+
+El panel del PC revisa GitHub al abrirse. Si hay una versión nueva muestra **«Hay una versión nueva»**
+con el botón **Actualizar ahora**: baja la versión publicada, cambia solo los archivos del programa
+(nunca `datos/`), y Moviltec se cierra unos segundos y vuelve solo. Los celulares toman la app nueva
+del PC la próxima vez que se conectan.
+
+Para publicar una versión: subir `VERSION` en `servidor/moviltec.py` **y** en `web/sw.js`, correr
+`probar.bat`, hacer commit, crear la etiqueta `vX.Y.Z`, subirla y crear el *release* en GitHub con
+esa etiqueta.
 
 ## Qué incluye
 

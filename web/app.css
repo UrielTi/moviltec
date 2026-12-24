@@ -434,3 +434,6 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 @media (min-width: 1180px) { .catalogo { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (hover: hover) and (pointer: fine) { .cat-item:hover { border-color: #3a3a40; transform: translateY(-2px); } }
 @media (min-width: 768px) { .cat-foto { aspect-ratio: 4 / 3; } }
+.aviso-obligatorio { margin: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--borde); background: var(--sup); color: var(--sec); font-size: .85rem; }
+.aviso-obligatorio b { color: var(--naranja); }
+h2 small.sec { font-size: .75rem; font-weight: 500; }

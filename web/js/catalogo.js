@@ -116,7 +116,7 @@ export async function vistaFichaCatalogo(el, id) {
           ${e.sistema ? `<span class="mini-chip">${C.esIphone(e) ? '' : '🤖 '}${esc(e.sistema)}</span>` : ''}
         </div>
         ${e.estado !== 'vendido' ? `<div class="fila-botones">
-          <a class="btn" href="#/venta/nueva?equipo=${esc(e.id)}">Vender este celular</a>
+          <a class="btn" href="#/venta/nueva?equipo=${esc(e.id)}" id="b-vender">Vender este celular</a>
           <button class="btn sec" id="b-ofrecer">${icono('compartir')} Ofrecer</button>
         </div>
         <div class="chips envolver" id="c-cambiar">${['arreglando', 'disponible', 'reservado'].map((k) => `<button class="chip ${e.estado === k ? 'on' : ''}" data-poner="${k}">${esc(C.ESTADOS_CAT[k])}</button>`).join('')}</div>` : ''}
@@ -169,11 +169,17 @@ export async function vistaFichaCatalogo(el, id) {
   }
   $('#g-grande', el).addEventListener('click', (ev) => { const u = ev.currentTarget.dataset.url; if (u) hoja(`<img class="foto-grande" src="${u}" alt=""><button class="btn sec" data-cerrar>Cerrar</button>`); });
 
+  $('#b-vender', el)?.addEventListener('click', (ev) => {
+    const falta = C.faltaParaVender(e, fotos.length);
+    if (falta.length) { ev.preventDefault(); toast(`${C.textoFalta(falta)} Toca “Editar ficha y fotos”.`, 'error'); }
+  });
   $('#b-ofrecer', el)?.addEventListener('click', () => abrirMensajeria({ tipo: 'catalogo', registro: e, plantilla: 'catalogo' }));
   $('#c-cambiar', el)?.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-poner]');
     if (!b || b.dataset.poner === e.estado) return;
     const actual = await db.obtener('catalogo', id);
+    const falta = b.dataset.poner === 'arreglando' ? [] : C.faltaParaVender(actual, fotos.length);
+    if (falta.length) { toast(`${C.textoFalta(falta)} Toca “Editar ficha y fotos”.`, 'error'); return; }
     await N.guardar('catalogo', { ...actual, estado: b.dataset.poner, ...(b.dataset.poner === 'disponible' && !actual.disponible_en ? { disponible_en: N.ahora() } : {}) });
     toast(C.ESTADOS_CAT[b.dataset.poner], 'ok');
     vistaFichaCatalogo(el, id);
@@ -199,22 +205,23 @@ export async function vistaCatalogoForm(el, id) {
   let principal = e.foto_principal || fotosPrevias[0]?.id || '';
   const c = (k, t, val, extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" value="${esc(val ?? '')}" ${extra}></label>`;
   el.innerHTML = `<form id="f-cat" class="pila" autocomplete="off" novalidate>
-    <h2>Fotos</h2>
-    <p class="sec chico">La primera (o la que marques con ★) sale en el catálogo. Toma de frente, de espalda, los bordes y la pantalla encendida.</p>
+    <p class="aviso-obligatorio">Para ponerlo a la venta solo se necesita lo que tiene <b>*</b>: una foto, marca, modelo, almacenamiento y precio. Todo lo demás es opcional. Mientras está <b>En arreglo</b> basta con el modelo.</p>
+    <h2>Fotos *</h2>
+    <p class="sec chico">Mínimo una. La primera (o la que marques con ★) sale en el catálogo. Toma de frente, de espalda, los bordes y la pantalla encendida.</p>
     <div class="fotos" id="cat-fotos"></div>
     <label class="btn sec">${icono('camara')} Tomar o elegir fotos<input type="file" accept="image/*" multiple hidden id="in-cat"></label>
 
     <h2>El celular</h2>
-    <div class="dos">${c('marca', 'Marca', e.marca, 'list="dl-marcas" autocapitalize="words"')}${c('modelo', 'Modelo *', e.modelo, 'required placeholder="iPhone 12 Pro, Galaxy A54…"')}</div>
+    <div class="dos">${c('marca', 'Marca *', e.marca, 'list="dl-marcas" autocapitalize="words"')}${c('modelo', 'Modelo *', e.modelo, 'required placeholder="iPhone 12 Pro, Galaxy A54…"')}</div>
     <datalist id="dl-marcas">${MARCAS.map((m) => `<option value="${m}">`).join('')}</datalist>
-    <div class="dos">${c('color', 'Color', e.color)}${c('procesador', 'Procesador', e.procesador, 'placeholder="A14 Bionic, Snapdragon 778G…"')}</div>
-    <span class="sec chico">Almacenamiento</span>${chipsUno('almacenamiento', C.ALMACENAMIENTO, e.almacenamiento)}
-    <span class="sec chico">RAM</span>${chipsUno('ram', C.RAM, e.ram)}
-    <div class="dos">${c('sistema', 'Sistema operativo', e.sistema, 'placeholder="iOS 17.5 / Android 14"')}${c('imei', 'IMEI', e.imei, 'inputmode="numeric"')}</div>
+    <div class="dos">${c('color', 'Color', e.color)}${c('procesador', 'Procesador (opcional)', e.procesador, 'placeholder="A14 Bionic, Snapdragon 778G…"')}</div>
+    <span class="sec chico">Almacenamiento *</span>${chipsUno('almacenamiento', C.ALMACENAMIENTO, e.almacenamiento)}
+    <span class="sec chico">RAM (opcional)</span>${chipsUno('ram', C.RAM, e.ram)}
+    <div class="dos">${c('sistema', 'Versión de iOS / Android (opcional)', e.sistema, 'placeholder="iOS 17.5 / Android 14"')}${c('imei', 'IMEI (opcional)', e.imei, 'inputmode="numeric"')}</div>
     ${c('imei2', 'IMEI 2 (si tiene dos SIM)', e.imei2, 'inputmode="numeric"')}
-    <span class="sec chico">Red</span>${chipsUno('red', C.OPCIONES.red, e.red)}
+    <span class="sec chico">Red (opcional)</span>${chipsUno('red', C.OPCIONES.red, e.red)}
 
-    <h2>Cómo está</h2>
+    <h2>Cómo está <small class="sec">(opcional, pero ayuda a vender)</small></h2>
     <span class="sec chico">Pantalla</span>${chipsUno('pantalla', C.OPCIONES.pantalla, e.pantalla)}
     ${c('pantalla_detalle', 'Detalle de la pantalla (opcional)', e.pantalla_detalle, 'placeholder="Ej. True Tone activo, sin manchas"')}
     <div class="caja-bateria">
@@ -229,7 +236,7 @@ export async function vistaCatalogoForm(el, id) {
     <button type="button" class="btn sec chico" id="todo-ok">Marcar todo como probado</button>
     <span class="sec chico">Se entrega con</span>${chipsVarios('accesorios', C.OPCIONES.accesorios, e.accesorios)}
 
-    <h2>Historia del equipo</h2>
+    <h2>Historia del equipo <small class="sec">(opcional)</small></h2>
     ${chipsUno('origen', C.OPCIONES.origen, e.origen)}
     <label class="lbl">Cuándo se recibió<input class="campo" type="date" name="recibido_en" value="${e.recibido_en ? soloFecha(e.recibido_en) : ''}"></label>
     <label class="lbl">Qué daño tenía cuando llegó<textarea class="campo" name="danio" rows="2" placeholder="Ej. pantalla rota y batería al 70 %">${esc(e.danio)}</textarea></label>
@@ -237,7 +244,7 @@ export async function vistaCatalogoForm(el, id) {
 
     <h2>Precio y garantía</h2>
     <div class="dos">${c('costo_compra', 'Lo que costó (compra)', e.costo_compra ?? '', 'inputmode="numeric" placeholder="$"')}${c('costo_arreglo', 'Costo del arreglo (repuestos)', e.costo_arreglo ?? '', 'inputmode="numeric" placeholder="$"')}</div>
-    ${c('precio', 'Precio de venta', e.precio || '', 'inputmode="numeric" placeholder="$"')}
+    ${c('precio', 'Precio de venta *', e.precio || '', 'inputmode="numeric" placeholder="$"')}
     <p class="sec chico" id="cat-margen"></p>
     <span class="sec chico">Garantía</span>
     <div class="chips envolver" data-uno="garantia">${[[30, '1 mes'], [90, '3 meses'], [180, '6 meses']].map(([d, t]) => `<button type="button" class="chip ${Number(e.garantia_dias ?? 90) === d ? 'on' : ''}" data-v="${d}">${t}</button>`).join('')}</div>
@@ -303,6 +310,11 @@ export async function vistaCatalogoForm(el, id) {
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!f.modelo.value.trim()) return toast('Escribe el modelo', 'error');
+    const estadoElegido = previo?.estado === 'vendido' ? 'vendido' : (uno('estado') || 'arreglando');
+    if (['disponible', 'reservado'].includes(estadoElegido)) {
+      const falta = C.faltaParaVender({ modelo: f.modelo.value, marca: f.marca.value, almacenamiento: uno('almacenamiento'), precio: numero(f.precio.value) }, fotosPrevias.length + nuevas.length);
+      if (falta.length) return toast(`${C.textoFalta(falta)} O guárdalo como “En arreglo” mientras tanto.`, 'error');
+    }
     const salud = f.bat_salud.value.trim();
     if (salud && (numero(salud) > 100)) return toast('La salud de la batería va de 0 a 100 %', 'error');
     const num = (k) => (f[k].value.trim() ? numero(f[k].value) : null);
@@ -319,7 +331,7 @@ export async function vistaCatalogoForm(el, id) {
       origen: uno('origen'), recibido_en: deSoloFecha(f.recibido_en.value), danio: f.danio.value.trim(), arreglo: f.arreglo.value.trim(),
       costo_compra: num('costo_compra'), costo_arreglo: num('costo_arreglo'), precio: num('precio'),
       garantia_dias: Number(uno('garantia')) || C.GARANTIA_DIAS,
-      estado: previo?.estado === 'vendido' ? 'vendido' : (uno('estado') || 'arreglando'),
+      estado: estadoElegido,
       notas: f.notas.value.trim(),
     };
     if (!previo) {

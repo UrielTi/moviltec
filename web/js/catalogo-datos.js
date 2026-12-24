@@ -20,7 +20,7 @@ export const OPCIONES = {
   red: ['Libre para cualquier operador', 'Solo un operador'],
   pruebas: ['Pantalla y táctil', 'Face ID / huella', 'Cámaras', 'Audio y micrófono', 'Carga', 'Señal y llamadas', 'Wi-Fi y Bluetooth', 'Botones'],
 };
-export const ALMACENAMIENTO = ['32 GB', '64 GB', '128 GB', '256 GB', '512 GB', '1 TB'];
+export const ALMACENAMIENTO = ['16 GB', '32 GB', '64 GB', '128 GB', '256 GB', '512 GB', '1 TB'];
 export const RAM = ['2 GB', '3 GB', '4 GB', '6 GB', '8 GB', '12 GB', '16 GB'];
 
 export const esIphone = (e) => /apple|iphone/i.test(`${e.marca || ''} ${e.modelo || ''}`);
@@ -138,3 +138,19 @@ export function resumenCatalogo(lista) {
     marcas: [...new Set(vivos.map((e) => e.marca).filter(Boolean))].sort(),
   };
 }
+
+/**
+ * Lo mínimo para poner un celular a la venta: modelo, marca, almacenamiento, precio y al menos una foto.
+ * Todo lo demás (procesador, RAM, sistema, IMEI, batería…) es opcional.
+ * Mientras está "En arreglo" basta con el modelo.
+ */
+export function faltaParaVender(e, nFotos = 0) {
+  const falta = [];
+  if (!String(e.modelo || '').trim()) falta.push('el modelo');
+  if (!String(e.marca || '').trim()) falta.push('la marca');
+  if (!String(e.almacenamiento || '').trim()) falta.push('el almacenamiento');
+  if (!(Number(e.precio) > 0)) falta.push('el precio');
+  if (!(nFotos > 0)) falta.push('al menos una foto');
+  return falta;
+}
+export const textoFalta = (falta) => `Para venderlo falta ${falta.length > 1 ? falta.slice(0, -1).join(', ') + ' y ' + falta.at(-1) : falta[0]}.`;

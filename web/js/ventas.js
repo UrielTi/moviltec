@@ -39,6 +39,10 @@ export async function vistaVentaForm(el, id) {
   const equipoId = !previa && new URLSearchParams(location.hash.split('?')[1] || '').get('equipo');
   const equipo = equipoId ? await db.obtener('catalogo', equipoId) : null;
   if (equipo?.estado === 'vendido') { toast('Este celular ya se vendió', 'error'); location.replace('#/catalogo/' + equipo.id); return; }
+  if (equipo) {
+    const falta = C.faltaParaVender(equipo, (await N.fotosDe(equipo.id)).length);
+    if (falta.length) { toast(C.textoFalta(falta), 'error'); location.replace(`#/catalogo/${equipo.id}/editar`); return; }
+  }
   const condiciones = 'Garantía por defectos de funcionamiento. No cubre golpes, pantalla rota, humedad, equipos abiertos por terceros ni bloqueos por cuentas del comprador.';
   const v = previa || (equipo ? { comprador: {}, garantia_condiciones: condiciones, ...C.aVenta(equipo) }
     : { comprador: {}, garantia_dias: C.GARANTIA_DIAS, garantia_condiciones: condiciones, estado_equipo: 'Usado, buen estado' });

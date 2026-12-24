@@ -55,3 +55,14 @@ test('filtrar y resumir el catálogo', () => {
   assert.equal(r.valorVenta, 1650000); assert.equal(r.gananciaEsperada, 300000); assert.equal(r.invertido, 1750000);
   assert.deepEqual(r.marcas, ['Apple', 'Samsung']);
 });
+
+test('para vender solo se pide foto, marca, modelo, almacenamiento y precio', () => {
+  const minimo = { marca: 'Samsung', modelo: 'Galaxy A32', almacenamiento: '128 GB', precio: 450000 };
+  assert.deepEqual(C.faltaParaVender(minimo, 1), []);                       // sin procesador, RAM, sistema, IMEI ni batería
+  assert.deepEqual(C.faltaParaVender(minimo, 0), ['al menos una foto']);
+  assert.deepEqual(C.faltaParaVender({ modelo: 'iPhone 11' }, 0), ['la marca', 'el almacenamiento', 'el precio', 'al menos una foto']);
+  assert.equal(C.textoFalta(['el precio', 'al menos una foto']), 'Para venderlo falta el precio y al menos una foto.');
+  assert.equal(C.textoFalta(['el precio']), 'Para venderlo falta el precio.');
+  assert.ok(C.ficha(minimo).length);                                         // la ficha sale aunque falten los opcionales
+  assert.ok(!C.mensajeCatalogo(minimo).includes('Procesador'));
+});

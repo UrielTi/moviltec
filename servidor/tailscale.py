@@ -48,6 +48,7 @@ def leer_estado(texto: str) -> dict:
     nombre = str(yo.get("DNSName") or "").rstrip(".").lower()
     return {
         "conectado": d.get("BackendState") == "Running",
+        "estado": str(d.get("BackendState") or ""),   # Running, Stopped (apagado), NeedsLogin, Starting…
         "nombre": nombre,
         "ips": [ip for ip in (yo.get("TailscaleIPs") or []) if "." in ip],
         "https_activo": bool(nombre) and nombre in [str(x).rstrip(".").lower() for x in (d.get("CertDomains") or [])],

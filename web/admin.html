@@ -176,7 +176,13 @@ function pintarRemoto(r, https) {
   } else if (!r.instalado) {
     html = `<p class="sec chico">Para registrar y ver los equipos lejos del taller, sin abrir nada a internet.</p>${pasosBase}`;
   } else if (!r.conectado) {
-    html = `<p class="aviso">Tailscale está instalado pero no ha iniciado sesión en este PC.</p>${pasosBase}`;
+    const queHacer = {
+      Stopped: 'Tailscale está <b>apagado</b> en este PC. Toca el ícono de Tailscale junto al reloj y elige <b>Connect</b>; luego toca <b>Revisar de nuevo</b>.',
+      NeedsLogin: 'Falta <b>iniciar sesión</b> en Tailscale <b>en este PC</b> (no basta con el celular). Toca el ícono junto al reloj, elige <b>Log in</b> y entra con la cuenta del taller.',
+      NeedsMachineAuth: 'Este PC espera que lo <b>aprueben</b> en login.tailscale.com/admin/machines.',
+      Starting: 'Tailscale se está conectando… espera unos segundos y toca <b>Revisar de nuevo</b>.',
+    }[r.estado] || 'Tailscale está instalado pero no está conectado en este PC. Toca el ícono junto al reloj y revisa que diga <b>Connected</b>.';
+    html = `<p class="aviso">${queHacer}</p>${pasosBase}`;
   } else if (!r.https_activo) {
     html = `<p class="aviso">Tailscale está conectado como <b>${esc(r.nombre)}</b>, pero falta activar los certificados HTTPS.</p>
       <ol class="pasos"><li>Abre <span class="url" style="padding:2px 6px">login.tailscale.com/admin/dns</span>.</li><li>Activa <b>MagicDNS</b> y luego <b>HTTPS Certificates</b>.</li><li>Toca <b>Revisar de nuevo</b>.</li></ol>`;

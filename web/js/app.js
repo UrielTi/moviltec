@@ -98,6 +98,8 @@ async function router() {
   vista().replaceWith(limpia);
   if (!N.estado.dispositivo) { marcarNav('/x'); return vistaEmparejar(); }
   document.body.classList.remove('sin-nav');
+  // el botón flotante de ingreso se esconde en formularios y donde ya hay botones abajo
+  document.body.classList.toggle('sin-fab', /ingreso|editar|nuev[ao]|ajustes/.test(h));
   marcarNav('/' + ({ catalogo: 'ventas', venta: 'ventas' }[partes[0]] || partes[0] || ''));
   try {
     if (!partes.length) return await vistaInicio();

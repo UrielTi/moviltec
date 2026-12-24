@@ -27,7 +27,7 @@ ESTADO_TS = {
 class PruebasTailscale(unittest.TestCase):
     def test_lee_el_estado(self):
         e = tailscale.leer_estado(json.dumps(ESTADO_TS))
-        self.assertEqual(e, {"conectado": True, "nombre": "pc-taller.tail1234.ts.net",
+        self.assertEqual(e, {"conectado": True, "estado": "Running", "nombre": "pc-taller.tail1234.ts.net",
                              "ips": ["100.101.102.103"], "https_activo": True})
         sin_https = tailscale.leer_estado(json.dumps({**ESTADO_TS, "CertDomains": None}))
         self.assertFalse(sin_https["https_activo"])

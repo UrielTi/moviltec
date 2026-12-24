@@ -116,10 +116,16 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
       <label class="lbl sc">Repuestos<input class="campo" name="repuestos" value="${esc(o.repuestos)}"></label>
       <h3>Tiempo estimado</h3>
       <div class="chips envolver" id="atajos-fecha">
-        <button type="button" class="chip" data-h="3">3 horas</button><button type="button" class="chip" data-h="hoy">Hoy 6 p. m.</button>
-        <button type="button" class="chip" data-h="24">Mañana</button><button type="button" class="chip" data-h="72">3 días</button><button type="button" class="chip" data-h="168">1 semana</button>
+        <button type="button" class="chip" data-m="40">40 min</button><button type="button" class="chip" data-m="60">1 hora</button><button type="button" class="chip" data-m="120">2 horas</button>
+        <button type="button" class="chip" data-h="hoy">Hoy 6 p. m.</button><button type="button" class="chip" data-h="24">Mañana</button><button type="button" class="chip" data-h="72">3 días</button>
+        <button type="button" class="chip" data-otro>Otro tiempo…</button>
       </div>
-      <input class="campo" type="datetime-local" name="fecha_estimada" value="${aInputFecha(o.fecha_estimada)}">
+      <div class="tiempo-otro" id="tiempo-otro" hidden>
+        <input class="campo" id="t-cant" inputmode="numeric" placeholder="Ej. 90" aria-label="Cantidad">
+        <div class="chips" id="t-unidad"><button type="button" class="chip on" data-u="1">minutos</button><button type="button" class="chip" data-u="60">horas</button><button type="button" class="chip" data-u="1440">días</button></div>
+      </div>
+      <label class="lbl">Entrega estimada <span class="sec chico">(o escoge fecha y hora)</span><input class="campo" type="datetime-local" name="fecha_estimada" value="${aInputFecha(o.fecha_estimada)}"></label>
+      <p class="sec chico" id="t-falta"></p>
       <div class="dos">
         <label class="lbl">Valor a cobrar<input class="campo" name="monto" inputmode="numeric" value="${o.monto || ''}" placeholder="$"></label>
         <label class="lbl">Abono<input class="campo" name="abono" inputmode="numeric" value="${o.abono || ''}" placeholder="$" ${previa ? 'readonly title="Usa Registrar abono en la orden"' : ''}></label>
@@ -207,9 +213,37 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
   pintarDesbloqueo();
 
   // fecha estimada
+  const todos = (sel) => [...el.querySelectorAll(sel)];
+  const falta = () => {   // "Listo en 1 h 20 min" para verlo de un vistazo
+    const t = deInputFecha(f.fecha_estimada.value);
+    const m = t ? Math.ceil((t - Date.now()) / 60000) : null;
+    $('#t-falta', el).textContent = m == null ? '' : m <= 0 ? 'Esa hora ya pasó.'
+      : `Listo en ${m >= 1440 ? Math.round(m / 1440) + ' día(s)' : m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min'}`;
+  };
+  const marcar = (b) => todos('#atajos-fecha .chip').forEach((c) => c.classList.toggle('on', c === b));
+  const enMinutos = (m) => { f.fecha_estimada.value = aInputFecha(Date.now() + m * 60000); falta(); };
+  const otro = () => {
+    const n = numero($('#t-cant', el).value);
+    const u = Number($('#t-unidad .on', el)?.dataset.u || 1);
+    if (n > 0) enMinutos(n * u);
+  };
+  $('#t-cant', el).addEventListener('input', otro);
+  $('#t-unidad', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-u]'); if (!b) return;
+    todos('#t-unidad .chip').forEach((c) => c.classList.toggle('on', c === b)); otro();
+  });
+  f.fecha_estimada.addEventListener('input', () => { marcar(null); falta(); });
+  if (!previa && !o.fecha_estimada) { enMinutos(60); marcar($('[data-m="60"]', el)); }   // lo normal: 1 hora
+  else falta();
   $('#atajos-fecha', el).addEventListener('click', (e) => {
+    const bo = e.target.closest('[data-otro]');
+    if (bo) { marcar(bo); $('#tiempo-otro', el).hidden = false; $('#t-cant', el).focus(); return; }
+    const bm = e.target.closest('[data-m]');
+    if (bm) { $('#tiempo-otro', el).hidden = true; marcar(bm); enMinutos(Number(bm.dataset.m)); return; }
     const b = e.target.closest('[data-h]');
     if (!b) return;
+    $('#tiempo-otro', el).hidden = true;
+    marcar(b);
     let d = new Date();
     if (b.dataset.h === 'hoy') d.setHours(18, 0, 0, 0);
     else {
@@ -217,6 +251,7 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
       if (Number(b.dataset.h) >= 24) d.setHours(17, 0, 0, 0);
     }
     f.fecha_estimada.value = aInputFecha(d.getTime());
+    falta();
   });
   const pintarSaldo = () => {
     const m = numero(f.monto.value), a = numero(f.abono.value), inv = numero(f.invertido.value);

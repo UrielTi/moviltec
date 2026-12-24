@@ -446,3 +446,4 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 .aviso-obligatorio { margin: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--borde); background: var(--sup); color: var(--sec); font-size: .85rem; }
 .aviso-obligatorio b { color: var(--naranja); }
 h2 small.sec { font-size: .75rem; font-weight: 500; }
+.tiempo-otro { display: flex; flex-direction: column; gap: 8px; }

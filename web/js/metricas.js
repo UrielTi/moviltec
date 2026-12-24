@@ -39,7 +39,7 @@ function contar(lista) {
 /** Resumen de un periodo [desde, hasta). */
 export function resumen({ ordenes = [], eventos = [], ventas = [] }, desde, hasta) {
   const en = (t) => t >= desde && t < hasta;
-  const vivas = ordenes.filter((o) => !o.borrado);
+  const vivas = ordenes.filter((o) => !o.borrado && o.estado !== 'anulado');
   const ingresadas = vivas.filter((o) => en(o.recibido_en));
   const entregadas = vivas.filter((o) => o.estado === 'entregado' && en(o.entregado_en));
   const porId = new Map(vivas.map((o) => [o.id, o]));
@@ -106,7 +106,7 @@ export function etiquetaPeriodo(tipo, inicio) {
   return String(d.getFullYear());
 }
 
-const vivos = (l) => l.filter((r) => !r.borrado);
+const vivos = (l) => l.filter((r) => !r.borrado && r.estado !== 'anulado');
 const costo = (r) => Number(r.costo) || 0;
 
 /** ¿Este repuesto apartado falta por pagar? */

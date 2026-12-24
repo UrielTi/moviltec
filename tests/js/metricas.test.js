@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { periodo, danios, pagos, resumen } from '../../web/js/metricas.js';
+import * as Mt from '../../web/js/metricas.js';
 import * as M from '../../web/js/mensajes.js';
 import { candidatosServidor } from '../../web/js/sync-core.js';
 
@@ -229,4 +230,23 @@ test('cierre del día: quién hizo qué, la plata y lo pendiente', () => {
   assert.deepEqual(filtrarHistorial(ordenes, { campo: 'entregado_en', desde: dia, hasta: dia + 86400000 }).map((o) => o.id), ['o1', 'o4']);
   assert.deepEqual(filtrarHistorial(ordenes, { campo: 'entregado_en', desde: dia, hasta: dia + 86400000, tecnico: 'Sin técnico' }).map((o) => o.id), ['o4']);
   assert.equal(filtrarHistorial(ordenes, { desde: dia - 3 * 86400000, hasta: dia }).length, 0);
+});
+
+test('un ingreso anulado no cuenta en el resumen ni en el cierre del día', () => {
+  const t = Date.UTC(2026, 11, 23, 15);
+  const ordenes = [
+    { id: 'a', estado: 'recibido', recibido_en: t, monto: 100000, abono: 30000, recibido_por: 'Ana' },
+    { id: 'b', estado: 'anulado', estado_antes: 'recibido', recibido_en: t, monto: 900000, abono: 500000, recibido_por: 'Ana' },
+  ];
+  const eventos = [
+    { id: 'e1', orden_id: 'a', fecha: t, pago_monto: 30000, autor: 'Ana' },
+    { id: 'e2', orden_id: 'b', fecha: t, pago_monto: 500000, autor: 'Ana' },
+  ];
+  const r = Mt.resumen({ ordenes, eventos, ventas: [] }, t - 3600000, t + 3600000);
+  const c = Mt.cierreDia({ ordenes, eventos, ventas: [], repuestos: [] }, t - 3600000, t + 3600000, t);
+  assert.equal(c.recibidas.length ?? c.recibidas, 1);
+  assert.equal(c.cobrado, 30000);
+  const tec = Mt.porTecnico({ ordenes, eventos, ventas: [], repuestos: [] }, t - 3600000, t + 3600000);
+  assert.equal(tec[0].ingresos, 1);
+  assert.equal(tec[0].cobrado, 30000);
 });

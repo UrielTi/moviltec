@@ -11,6 +11,7 @@ export const ESTADOS = {
   entregado: 'Entregado',
   no_reparable: 'No reparable',
   reingreso: 'Reingreso por garantía',
+  anulado: 'Anulado',
 };
 /** Listo para entregar: recién terminado o ya avisado y sin reclamar. */
 export const esListo = (e) => e === 'listo' || e === 'sin_reclamar';

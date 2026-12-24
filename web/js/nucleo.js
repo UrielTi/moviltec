@@ -47,8 +47,10 @@ export async function borrar(tabla, obj) {
   return guardar(tabla, { ...obj, borrado: 1 });
 }
 
-export async function lista(tabla) {
-  return (await db.todos(tabla)).filter((r) => !r.borrado);
+export async function lista(tabla, { conAnulados = false } = {}) {
+  const l = (await db.todos(tabla)).filter((r) => !r.borrado);
+  // un ingreso anulado no cuenta en nada (inicio, avisos, métricas); solo se ve en el registro
+  return tabla === 'ordenes' && !conAnulados ? l.filter((o) => o.estado !== 'anulado') : l;
 }
 
 export async function config() {

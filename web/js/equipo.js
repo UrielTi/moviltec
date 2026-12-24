@@ -21,7 +21,7 @@ async function datos() {
 /** Pestañas de Métricas: resumen, cierre del día, técnicos y actividad. */
 export function pestanas(activa) {
   return `<nav class="chips pestanas" aria-label="Secciones de métricas">${[
-    ['', 'Resumen'], ['dia', 'Cierre del día'], ['tecnicos', 'Técnicos'], ['actividad', 'Actividad'],
+    ['', 'Resumen'], ['dia', 'Cierre del día'], ['tecnicos', 'Técnicos'], ['actividad', 'Actividad'], ['registro', 'Registro de ingresos'],
   ].map(([k, t]) => `<a class="chip ${k === activa ? 'on' : ''}" href="#/metricas${k ? '/' + k : ''}">${t}</a>`).join('')}</nav>`;
 }
 
@@ -225,4 +225,43 @@ export async function vistaCierre(el, q) {
     </div>
     <div class="tarjeta-plana"><h3>Todo lo que se hizo</h3>${listaActividad(actividad(d, dia, masDias(dia, 1)))}</div>`;
   $('#c-dia', el).addEventListener('change', (e) => { if (e.target.value) location.hash = `#/metricas/dia?f=${e.target.value}`; });
+}
+
+// ---------- registro de ingresos: todos, también los anulados ----------
+let filtroRegistro = { ver: 'todos', q: '', desde: '', hasta: '' };
+export async function vistaRegistro(el) {
+  const todas = (await N.lista('ordenes', { conAnulados: true })).sort((a, b) => (b.recibido_en || 0) - (a.recibido_en || 0));
+  const nAnul = todas.filter((o) => o.estado === 'anulado').length;
+  el.innerHTML = `${pestanas('registro')}
+    <p class="sec chico">Todos los ingresos con sus datos, también los anulados. Los anulados no cuentan en nada; se pueden restaurar desde la orden.</p>
+    <div class="stats"><div class="stat">${todas.length}<small>Ingresos</small></div><div class="stat">${todas.length - nAnul}<small>Válidos</small></div><div class="stat ${nAnul ? 'alerta' : ''}">${nAnul}<small>Anulados</small></div></div>
+    <div class="buscar">${icono('buscar')}<input class="campo" id="r-q" type="search" placeholder="Buscar orden, cliente, equipo, IMEI, motivo" value="${esc(filtroRegistro.q)}"></div>
+    <div class="chips" id="r-ver">${[['todos', 'Todos'], ['validos', 'Válidos'], ['anulados', `Anulados (${nAnul})`]].map(([k, t]) => `<button class="chip ${filtroRegistro.ver === k ? 'on' : ''}" data-v="${k}">${t}</button>`).join('')}</div>
+    <div class="dos"><label class="lbl">Desde<input class="campo" type="date" id="r-desde" value="${filtroRegistro.desde}"></label><label class="lbl">Hasta<input class="campo" type="date" id="r-hasta" value="${filtroRegistro.hasta}"></label></div>
+    <div id="r-lista" class="pila"></div>`;
+  const pintar = () => {
+    const q = filtroRegistro.q.trim().toLowerCase();
+    const d = filtroRegistro.desde ? deSoloFecha(filtroRegistro.desde) : 0;
+    const h = filtroRegistro.hasta ? deSoloFecha(filtroRegistro.hasta) + 86400000 : Infinity;
+    const l = todas.filter((o) => {
+      if (filtroRegistro.ver === 'anulados' && o.estado !== 'anulado') return false;
+      if (filtroRegistro.ver === 'validos' && o.estado === 'anulado') return false;
+      if ((o.recibido_en || 0) < d || (o.recibido_en || 0) >= h) return false;
+      if (!q) return true;
+      return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.cliente?.documento, o.equipo?.marca, o.equipo?.modelo, o.equipo?.imei, o.falla, o.motivo_anulacion]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    $('#r-lista', el).innerHTML = l.length ? l.map((o) => `<a class="tarjeta registro ${o.estado === 'anulado' ? 'anulada' : ''}" href="#/orden/${esc(o.id)}">
+        <div class="t-fila"><b>${esc(o.numero)} · ${esc(o.cliente?.nombre || 'Sin nombre')}</b><span class="estado e-${esc(o.estado)}">${esc(M.ESTADOS[o.estado] || o.estado)}</span></div>
+        <p>${esc([o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo sin datos')}${o.equipo?.imei ? ' · IMEI ' + esc(o.equipo.imei) : ''}</p>
+        <p class="sec chico">Recibido ${esc(M.fecha(o.recibido_en))}${o.recibido_por ? ' por ' + esc(o.recibido_por) : ''}${o.falla ? ' · ' + esc(o.falla) : ''}${o.monto ? ' · ' + esc(M.pesos(o.monto)) : ''}</p>
+        ${o.estado === 'anulado' ? `<p class="rojo chico">Anulado ${esc(M.fecha(o.anulado_en))}${o.anulado_por ? ' por ' + esc(o.anulado_por) : ''}: ${esc(o.motivo_anulacion || '')}</p>` : ''}
+        ${o.restaurado_en && o.estado !== 'anulado' ? `<p class="sec chico">Restaurado ${esc(M.fecha(o.restaurado_en))}${o.restaurado_por ? ' por ' + esc(o.restaurado_por) : ''}</p>` : ''}
+      </a>`).join('') : '<div class="vacio">No hay ingresos con ese filtro.</div>';
+  };
+  $('#r-q', el).addEventListener('input', (e) => { filtroRegistro.q = e.target.value; pintar(); });
+  $('#r-ver', el).addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b) return; filtroRegistro.ver = b.dataset.v; $$('#r-ver .chip', el).forEach((c) => c.classList.toggle('on', c === b)); pintar(); });
+  $('#r-desde', el).addEventListener('change', (e) => { filtroRegistro.desde = e.target.value; pintar(); });
+  $('#r-hasta', el).addEventListener('change', (e) => { filtroRegistro.hasta = e.target.value; pintar(); });
+  pintar();
 }

@@ -449,3 +449,9 @@ textarea.mensaje { font-size: .9rem; min-height: 200px; }
 .aviso-obligatorio b { color: var(--naranja); }
 h2 small.sec { font-size: .75rem; font-weight: 500; }
 .tiempo-otro { display: flex; flex-direction: column; gap: 8px; }
+.e-anulado { background: #3a1214; color: var(--rojo); }
+.caja-anulado { border: 1px solid var(--rojo); background: #2a0f11; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.caja-anulado p { margin: 0; }
+.btn.peligro { color: var(--rojo); }
+.tarjeta.registro.anulada { border-color: #5a1e22; opacity: .85; }
+.tarjeta.registro p { margin: 2px 0; }

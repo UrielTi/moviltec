@@ -10,7 +10,7 @@ import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
 import { pendientesDePago, pagosAgrupados, filtrarHistorial } from './metricas.js';
-import { vistaCierre, vistaTecnicos, vistaActividad, pestanas, soloFecha, deSoloFecha } from './equipo.js';
+import { vistaCierre, vistaTecnicos, vistaActividad, vistaRegistro, pestanas, soloFecha, deSoloFecha } from './equipo.js';
 import { tecnicosConocidos } from './ordenes.js';
 
 const vista = () => $('#vista');
@@ -119,6 +119,7 @@ async function router() {
     if (partes[0] === 'metricas' && partes[1] === 'dia') return await vistaCierre(vista(), q);
     if (partes[0] === 'metricas' && partes[1] === 'tecnicos') return await vistaTecnicos(vista());
     if (partes[0] === 'metricas' && partes[1] === 'actividad') return await vistaActividad(vista());
+    if (partes[0] === 'metricas' && partes[1] === 'registro') { titulo('Registro de ingresos'); return await vistaRegistro(vista()); }
     if (partes[0] === 'metricas') return await vistaMetricas();
     if (partes[0] === 'repuestos') return await vistaRepuestos(vista());
     location.hash = '#/';

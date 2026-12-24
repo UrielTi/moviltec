@@ -435,10 +435,16 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <p class="sec tecnico">${icono('tecnico', 'mini')} Técnico: <b class="${o.tecnico ? '' : 'naranja'}">${esc(o.tecnico || 'sin asignar')}</b> <button type="button" class="btn sec chico" id="b-tecnico">${o.tecnico ? 'Cambiar' : 'Asignar'}</button></p>
       ${o.tipo && o.tipo !== 'reparacion' ? `<p class="etiqueta">${esc(TIPOS.find((t) => t[0] === o.tipo)?.[1] || o.tipo)}${o.orden_anterior ? ' · Orden anterior ' + (o.orden_anterior_id ? `<a class="enlace" href="#/orden/${esc(o.orden_anterior_id)}">${esc(o.orden_anterior)}</a>` : esc(o.orden_anterior)) : ''}</p>` : ''}
     </div>
-    <div class="fila-botones">
+    ${o.estado === 'anulado' ? `<div class="caja-anulado">
+      <b>Ingreso anulado</b>
+      <p>${esc(M.fecha(o.anulado_en))}${o.anulado_por ? ' · ' + esc(o.anulado_por) : ''}</p>
+      <p>Motivo: ${esc(o.motivo_anulacion || '—')}</p>
+      <p class="sec chico">No cuenta en nada (inicio, avisos, métricas ni cierre del día). Queda guardado en el Registro de ingresos.</p>
+      <button class="btn" id="b-restaurar">Restaurar este ingreso</button>
+    </div>` : `<div class="fila-botones">
       <button class="btn" id="b-estado">Cambiar estado</button>
       <button class="btn sec" id="b-msg">${icono('wa')} Mensaje</button>
-    </div>
+    </div>`}
     ${M.ESTADOS_ABIERTOS.includes(o.estado) || M.esListo(o.estado) ? `<button class="btn ${M.esListo(o.estado) ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
     ${o.estado === 'entregado' ? `<button class="btn sec" id="b-reingreso">${icono('tecnico')} Reingreso por garantía</button>` : ''}
     ${o.reingreso_id ? `<a class="btn sec" href="#/orden/${esc(o.reingreso_id)}">Ver el reingreso ${esc(o.reingreso_numero || '')}</a>` : ''}
@@ -493,7 +499,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <ol class="historial">${eventos.map((e) => `<li class="h-${esc(e.tipo)}"><b>${e.tipo === 'mensaje' ? icono('wa', 'mini') + ' ' : ''}${esc(e.texto)}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
     </div>
     </div>
-    <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a></div>
+    <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a>${o.estado !== 'anulado' ? '<button class="btn sec peligro" id="b-anular">Anular ingreso</button>' : ''}</div>
     <p class="sec chico centro">Recibido ${esc(M.fecha(o.recibido_en))}${o.recibido_por ? ' por ' + esc(o.recibido_por) : ''}${o._sucio ? ' · pendiente por subir al PC' : ''}</p>`;
 
   // fotos (se cargan del celular o del PC)
@@ -514,9 +520,30 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
 
   activarLista($('#o-reps', el), () => vistaOrden(el, id));
   $('#b-repuesto', el).addEventListener('click', async () => { if (await formRepuesto({ orden: o })) vistaOrden(el, id); });
-  $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
+  $('#b-estado', el)?.addEventListener('click', () => cambiarEstado(o, el));
   $('#b-tecnico', el).addEventListener('click', async () => { if (await elegirTecnico(o)) vistaOrden(el, id); });
-  $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
+  $('#b-anular', el)?.addEventListener('click', async () => {
+    const motivo = await pedirTexto(`¿Por qué se anula ${o.numero}?`, { placeholder: 'Ej. ingreso de prueba, se registró dos veces, el cliente no lo dejó', boton: 'Anular ingreso' });
+    if (motivo == null) return;
+    if (!motivo.trim()) return toast('Escribe el motivo para anularlo', 'error');
+    const actual = await db.obtener('ordenes', o.id);
+    const ahora = N.ahora(), quien = N.estado.dispositivo?.nombre || '';
+    await N.guardar('ordenes', { ...actual, estado: 'anulado', estado_antes: actual.estado, anulado_en: ahora, anulado_por: quien, motivo_anulacion: motivo.trim() });
+    await N.guardar('eventos', { orden_id: o.id, tipo: 'anulado', fecha: ahora, autor: quien, texto: `Ingreso anulado: ${motivo.trim()}` });
+    toast(`${o.numero} anulado. Queda en el Registro de ingresos.`, 'ok');
+    vistaOrden(el, o.id);
+  });
+  $('#b-restaurar', el)?.addEventListener('click', async () => {
+    const actual = await db.obtener('ordenes', o.id);
+    const volver = actual.estado_antes && actual.estado_antes !== 'anulado' ? actual.estado_antes : 'recibido';
+    if (!(await confirmar(`¿Restaurar ${o.numero}? Vuelve a "${M.ESTADOS[volver]}" y cuenta otra vez en todo.`, 'Restaurar'))) return;
+    const ahora = N.ahora(), quien = N.estado.dispositivo?.nombre || '';
+    await N.guardar('ordenes', { ...actual, estado: volver, restaurado_en: ahora, restaurado_por: quien });
+    await N.guardar('eventos', { orden_id: o.id, tipo: 'restaurado', fecha: ahora, autor: quien, texto: `Ingreso restaurado (${M.ESTADOS[volver]})` });
+    toast(`${o.numero} restaurado`, 'ok');
+    vistaOrden(el, o.id);
+  });
+  $('#b-msg', el)?.addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
   $('#b-reingreso', el)?.addEventListener('click', async () => {
     if (await confirmar(`¿Registrar un reingreso por garantía de ${o.numero}? Se copian el cliente y el equipo; anotas la falla nueva.`, 'Sí, registrar')) location.hash = `#/ingreso/completo?garantia=${o.id}`;
   });
@@ -569,7 +596,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
 }
 
 function cambiarEstado(o, el) {
-  const { el: h, cerrar } = hoja(`<h3>Cambiar estado</h3><div class="estados">${Object.entries(M.ESTADOS).map(([k, t]) => `<button class="btn-estado e-${k} ${o.estado === k ? 'actual' : ''}" data-e="${k}">${t}</button>`).join('')}</div>`);
+  const { el: h, cerrar } = hoja(`<h3>Cambiar estado</h3><div class="estados">${Object.entries(M.ESTADOS).filter(([k]) => k !== 'anulado').map(([k, t]) => `<button class="btn-estado e-${k} ${o.estado === k ? 'actual' : ''}" data-e="${k}">${t}</button>`).join('')}</div>`);
   h.addEventListener('click', (e) => {
     const b = e.target.closest('[data-e]');
     if (!b) return;

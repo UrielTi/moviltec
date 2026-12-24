@@ -94,7 +94,7 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
     </section>
     <section data-paso="2" class="pila" hidden>
       <h2>Estado al recibir</h2>
-      ${CHEQUEO.map(([k, t, ops]) => `<div class="chequeo"><span>${t}</span>${chips('r_' + k, ops, o.recepcion[k])}</div>`).join('')}
+      ${CHEQUEO.map(([k, t, ops]) => `<div class="chequeo"><span>${t}</span>${chips('r_' + k, ops, M.normalizarChequeo(o.recepcion[k]))}</div>`).join('')}
       <label class="lbl">Observaciones<textarea class="campo" name="r_obs" rows="2">${esc(o.recepcion.observaciones)}</textarea></label>
       <h3>Fotos del equipo (opcional)</h3>
       <div class="fotos" id="fotos-nuevas"></div>
@@ -591,6 +591,42 @@ export async function elegirTecnico(o) {
   });
 }
 
+/** ¿Cuánto más se demora? Minutos, horas o días; devuelve la nueva fecha estimada o null. */
+function pedirDemora(anterior) {
+  return new Promise((listo) => {
+    let valor = null, aceptado = false;
+    const { el: h, cerrar } = hoja(`
+      <h3>¿Cuánto más se demora?</h3>
+      <div class="chips envolver" id="d-atajos">
+        <button type="button" class="chip" data-m="20">20 min</button><button type="button" class="chip" data-m="30">30 min</button>
+        <button type="button" class="chip" data-m="60">1 hora</button><button type="button" class="chip" data-m="120">2 horas</button>
+        <button type="button" class="chip" data-m="dia1">Mañana</button><button type="button" class="chip" data-m="dia2">2 días</button><button type="button" class="chip" data-m="dia3">3 días</button>
+      </div>
+      <p class="sec chico">Los minutos y horas se suman a la hora que se le había dicho al cliente. O escribe cuánto:</p>
+      <div class="tiempo-otro"><input class="campo" id="d-cant" inputmode="numeric" placeholder="Ej. 45"><div class="chips" id="d-unidad"><button type="button" class="chip on" data-u="1">minutos</button><button type="button" class="chip" data-u="60">horas</button><button type="button" class="chip" data-u="1440">días</button></div></div>
+      <p class="sec" id="d-res">${anterior ? 'Antes: ' + esc(M.fecha(anterior)) : 'Sin fecha estimada'}</p>
+      <div class="fila-botones"><button class="btn sec" id="d-no">Sin cambiar la hora</button><button class="btn" id="d-ok">Aceptar</button></div>`,
+    { alCerrar: () => listo(aceptado ? valor : null) });
+    const base = () => Math.max(Date.now(), anterior || 0);   // se suma a la hora prometida si aún no pasó
+    const poner = (t) => { valor = t; $('#d-res', h).textContent = 'Nueva entrega: ' + M.fecha(t); };
+    const marcar = (b) => $$('#d-atajos .chip', h).forEach((c) => c.classList.toggle('on', c === b));
+    $('#d-atajos', h).addEventListener('click', (e) => {
+      const b = e.target.closest('[data-m]'); if (!b) return;
+      marcar(b); $('#d-cant', h).value = '';
+      if (b.dataset.m.startsWith('dia')) { const d = new Date(Date.now() + Number(b.dataset.m.slice(3)) * 86400000); d.setHours(17, 0, 0, 0); poner(d.getTime()); }
+      else poner(base() + Number(b.dataset.m) * 60000);
+    });
+    const escrito = () => {
+      const n = numero($('#d-cant', h).value); const u = Number($('#d-unidad .on', h).dataset.u);
+      if (n > 0) { marcar(null); poner(base() + n * u * 60000); }
+    };
+    $('#d-cant', h).addEventListener('input', escrito);
+    $('#d-unidad', h).addEventListener('click', (e) => { const b = e.target.closest('[data-u]'); if (!b) return; $$('#d-unidad .chip', h).forEach((c) => c.classList.toggle('on', c === b)); escrito(); });
+    $('#d-no', h).addEventListener('click', () => { aceptado = false; cerrar(); });
+    $('#d-ok', h).addEventListener('click', () => { aceptado = true; cerrar(); });
+  });
+}
+
 async function ponerEstado(o, estado, el) {
   if (estado === 'entregado') return entregar(o, () => vistaOrden(el, o.id));
   const actual = await db.obtener('ordenes', o.id);
@@ -600,9 +636,9 @@ async function ponerEstado(o, estado, el) {
   if (estado === 'demorado' || estado === 'esperando_repuesto') {
     const motivo = await pedirTexto(estado === 'demorado' ? 'Motivo de la demora' : '¿Qué repuesto se espera?', { valor: actual.motivo_demora || '', placeholder: estado === 'demorado' ? 'Ej. el repuesto llega el viernes' : 'Ej. pantalla original' });
     if (motivo == null || (estado === 'demorado' && !motivo.trim())) return toast('Se necesita el motivo', 'error');
-    const dias = await pedirTexto('¿Cuántos días más? (nueva fecha estimada)', { modo: 'numeric', valor: '2', boton: 'Aceptar' });
+    const nueva = await pedirDemora(actual.fecha_estimada);
     cambios.motivo_demora = motivo.trim();
-    if (numero(dias)) { const d = new Date(N.ahora() + numero(dias) * 86400000); d.setHours(17, 0, 0, 0); cambios.fecha_estimada = d.getTime(); }
+    if (nueva) cambios.fecha_estimada = nueva;
     texto += motivo ? `: ${motivo.trim()}` : '';
   }
   if (estado === 'listo') cambios.listo_en = N.ahora();
@@ -730,7 +766,11 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
   const asunto = (p) => (tipo === 'orden' ? M.asuntoOrden(p, registro, cfg) : `${cfg.nombre} · Compra ${registro.numero || ''}`);
   const todas = await N.fotosDe(registro.id);
   const fotos = todas.filter((f) => f.tipo !== 'firma');
-  const marcadas = new Set(fotosIds || (tipo !== 'orden' ? fotos.map((f) => f.id) : []));
+  // Por defecto van las fotos que tocan: al recibir, cómo llegó el equipo; al entregar, las de entrega;
+  // en una novedad, las de la novedad (si no hay de ese tipo, todas). Se pueden quitar o poner tocándolas.
+  const tipoFoto = { recibido: 'recepcion', entregado: 'entrega', listo: 'entrega' }[plantilla] || 'novedad';
+  const deEseTipo = fotos.filter((f) => f.tipo === tipoFoto);
+  const marcadas = new Set(fotosIds || (tipo === 'orden' && deEseTipo.length ? deEseTipo : fotos).map((f) => f.id));
   const puedeArchivos = !!navigator.canShare && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/jpeg' })], 'x.jpg', { type: 'image/jpeg' })] });
   const preferida = await db.meta('wa_variante', 'auto');
 
@@ -739,14 +779,17 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
     ${cat ? '<p class="sec chico">Mándalo a un cliente o súbelo a tus estados. WhatsApp te deja escoger a quién; para que vayan las fotos usa “Compartir con fotos”.</p>' : ''}
     ${tipo === 'orden' ? `<select class="campo" id="m-pl">${Object.entries(M.PLANTILLAS).map(([k, t]) => `<option value="${k}" ${k === plantilla ? 'selected' : ''}>${t}</option>`).join('')}</select>` : ''}
     <textarea class="campo mensaje" id="m-txt" rows="10"></textarea>
-    ${fotos.length ? `<p class="sec chico">Fotos para compartir (las fotos no viajan en el enlace de WhatsApp; usa “Compartir con fotos”):</p>
+    ${fotos.length ? `<p class="sec chico">${puedeArchivos
+      ? (tel ? '<b>1.</b> Toca <b>WhatsApp</b> para mandar el mensaje. <b>2.</b> Vuelve y toca <b>Enviar fotos</b> y elige el mismo chat. (WhatsApp no deja mandar fotos por enlace.)'
+        : 'Toca <b>Compartir con fotos</b> y elige WhatsApp.')
+      : 'Este navegador no deja compartir fotos: guárdalas y adjúntalas en WhatsApp.'} Toca una foto para quitarla o ponerla.</p>
       <div class="fotos selec" id="m-fotos">${fotos.map((f) => `<div class="foto ${marcadas.has(f.id) ? 'on' : ''}" data-fid="${esc(f.id)}"><span class="cargando"></span></div>`).join('')}</div>` : ''}
     <div class="pila">
       ${tel || cat ? `<div class="fila-botones">
         ${plat === 'otro' ? `<button class="btn wa" data-wa="auto">${icono('wa')} WhatsApp</button>`
         : `<button class="btn wa" data-wa="personal">${icono('wa')} WhatsApp</button><button class="btn wa sec" data-wa="business">${icono('wa')} Business</button>`}
       </div>` : '<p class="sec chico">El cliente no tiene WhatsApp registrado.</p>'}
-      ${puedeArchivos ? `<button class="btn sec" id="m-share">${icono('compartir')} Compartir con fotos</button>` : ''}
+      ${puedeArchivos ? `<button class="btn sec" id="m-share">${icono('compartir')} <span id="m-share-txt"></span></button>` : ''}
       ${correo ? `<button class="btn sec" id="m-mail">${icono('correo')} Enviar por correo</button>` : ''}
       <button class="btn sec chico" id="m-copiar">Copiar texto</button>
     </div>
@@ -754,10 +797,23 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
   const txt = $('#m-txt', h);
   txt.value = generar(plantilla);
   $('#m-pl', h)?.addEventListener('change', (e) => { plantilla = e.target.value; txt.value = generar(plantilla); });
-  for (const div of $$('[data-fid]', h)) {
-    N.imagen(div.dataset.fid).then((b) => { if (b) { div.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(b)}" alt="">`); div.querySelector('.cargando')?.remove(); } });
-    div.addEventListener('click', () => { div.classList.toggle('on'); if (div.classList.contains('on')) marcadas.add(div.dataset.fid); else marcadas.delete(div.dataset.fid); });
+  // Las fotos se preparan al abrir: Safari (iPhone/iPad) solo deja compartir si navigator.share se llama
+  // enseguida del toque; si antes se espera a leer las fotos, el permiso se pierde y no salen.
+  const archivos = new Map();
+  const conFotos = () => fotos.length && puedeArchivos && marcadas.size > 0;
+  const pintarShare = () => {
+    const t = $('#m-share-txt', h);
+    if (t) t.textContent = conFotos() ? (tel ? `Enviar fotos (${marcadas.size})` : `Compartir con fotos (${marcadas.size})`) : 'Compartir';
+  };
+  for (const [i, div] of $$('[data-fid]', h).entries()) {
+    N.imagen(div.dataset.fid).then((b) => {
+      if (!b) return;
+      archivos.set(div.dataset.fid, new File([b], `${registro.numero || 'foto'}-${i + 1}.jpg`, { type: b.type || 'image/jpeg' }));
+      div.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(b)}" alt="">`); div.querySelector('.cargando')?.remove();
+    });
+    div.addEventListener('click', () => { div.classList.toggle('on'); if (div.classList.contains('on')) marcadas.add(div.dataset.fid); else marcadas.delete(div.dataset.fid); pintarShare(); });
   }
+  pintarShare();
   h.querySelector(`[data-wa="${preferida}"]`)?.classList.remove('sec');
   // Tocar varias veces WhatsApp, Business o correo para el mismo aviso deja un solo evento en el historial.
   const registrar = async (canal) => {
@@ -792,16 +848,20 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
     try { await navigator.clipboard.writeText(txt.value); toast('Texto copiado', 'ok'); } catch { txt.select(); document.execCommand('copy'); toast('Texto copiado', 'ok'); }
   });
   $('#m-share', h)?.addEventListener('click', async () => {
-    const files = [];
-    for (const fid of marcadas) {
-      const b = await N.imagen(fid);
-      if (b) files.push(new File([b], `${registro.numero || 'foto'}-${files.length + 1}.jpg`, { type: b.type || 'image/jpeg' }));
-    }
+    // sin ningún await antes de navigator.share (ver arriba)
+    const files = [...marcadas].map((fid) => archivos.get(fid)).filter(Boolean);
+    if (marcadas.size && files.length < marcadas.size) { toast('Las fotos todavía se están cargando, espera un segundo', 'error'); return; }
+    // Con cliente: el mensaje va por el botón WhatsApp y aquí solo las fotos (WhatsApp en iPhone
+    // descarta las fotos o el texto si van juntos). Sin cliente fijo (catálogo): fotos y texto.
+    const datos = files.length ? (tel ? { files } : { files, text: txt.value }) : { text: txt.value };
     try {
-      // WhatsApp en Android usa el texto como pie de foto; en iPhone a veces lo descarta: por eso también se copia.
-      try { await navigator.clipboard.writeText(txt.value); } catch { /* sin permiso de portapapeles */ }
-      await navigator.share(files.length ? { files, text: txt.value } : { text: txt.value });
+      await navigator.share(datos);
       registrar('compartir');
-    } catch (er) { if (er.name !== 'AbortError') toast('No se pudo compartir: ' + er.message, 'error'); }
+      if (files.length && !tel) { try { await navigator.clipboard.writeText(txt.value); toast('Texto copiado: si no salió con las fotos, pégalo en el chat', 'ok'); } catch { /* sin portapapeles */ } }
+    } catch (er) {
+      if (er.name === 'AbortError') return;
+      if (files.length && er.name === 'NotAllowedError') toast('Vuelve a tocar el botón para enviar las fotos', 'error');
+      else toast('No se pudo compartir: ' + er.message, 'error');
+    }
   });
 }

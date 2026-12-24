@@ -29,17 +29,19 @@ const DIA = 86400000;
 /** Chequeo del equipo al recibirlo: [clave, título, opciones]. Lo usan el ingreso y el mensaje de recibido. */
 export const CHEQUEO = [
   ['enciende', 'Enciende', ['Sí', 'No', 'A veces']],
-  ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen']],
-  ['tactil', 'Táctil', ['Bien', 'Falla', 'No se pudo probar']],
+  ['pantalla', 'Pantalla', ['Bien', 'Rayada', 'Rota', 'Sin imagen', 'No se pudo comprobar']],
+  ['tactil', 'Táctil', ['Bien', 'Falla', 'No se pudo comprobar']],
   ['golpes', 'Golpes / marco', ['Sin golpes', 'Golpes leves', 'Golpes fuertes', 'Doblado']],
   ['tapa', 'Tapa trasera', ['Bien', 'Rayada', 'Rota']],
-  ['humedad', 'Humedad', ['No', 'Sí, mojado', 'Indicador activado']],
-  ['camaras', 'Cámaras', ['Bien', 'Falla', 'No se pudo probar']],
-  ['carga', 'Carga', ['Bien', 'No carga', 'Intermitente']],
-  ['botones', 'Botones', ['Bien', 'Falla']],
-  ['senal', 'Señal / SIM', ['Bien', 'Sin señal', 'No se pudo probar']],
-  ['cuenta', 'Cuenta iCloud / Google', ['No tiene', 'Activa (cliente da acceso)', 'Activa sin acceso', 'No sabe']],
+  ['humedad', 'Humedad', ['No', 'Sí, mojado', 'Indicador activado', 'No se pudo comprobar']],
+  ['camaras', 'Cámaras', ['Bien', 'Falla', 'No se pudo comprobar']],
+  ['carga', 'Carga', ['Bien', 'No carga', 'Intermitente', 'No se pudo comprobar']],
+  ['botones', 'Botones', ['Bien', 'Falla', 'No se pudo comprobar']],
+  ['senal', 'Señal / SIM', ['Bien', 'Sin señal', 'No se pudo comprobar']],
+  ['cuenta', 'Cuenta iCloud / Google', ['No tiene', 'Activa (cliente da acceso)', 'Activa sin acceso', 'No sabe', 'No se pudo identificar']],
 ];
+/** Órdenes viejas decían "No se pudo probar": se leen con el nombre nuevo. */
+export const normalizarChequeo = (v) => (v === 'No se pudo probar' ? 'No se pudo comprobar' : v);
 
 /** Cómo llegó el equipo, según el chequeo. */
 export function condicionEquipo(o = {}) {

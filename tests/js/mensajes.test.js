@@ -174,3 +174,18 @@ test('recibido: qué deja, cómo llegó, qué se le hará y de qué no respondem
   const sano = M.mensajeOrden('recibido', { ...orden, estado: 'recibido', recepcion: { humedad: 'No', golpes: 'Sin golpes' } }, taller);
   assert.ok(!sano.includes('mojado') && !sano.includes('golpeado') && sano.includes('SIM: No deja'));
 });
+
+test('listo sin reclamar: desde cuándo está listo, saldo y lo acordado', () => {
+  const ahora = Date.now();
+  const o = { numero: 'A-0007', estado: 'sin_reclamar', listo_en: ahora - 5 * 86400000, monto: 120000, abono: 20000,
+    cliente: { nombre: 'Luis Pérez' }, equipo: { marca: 'Xiaomi', modelo: 'Redmi 12' } };
+  const t = M.mensajeOrden('sin_reclamar', o, { nombre: 'Moviltec', dias_abandono: 30 });
+  assert.match(t, /listo desde el/);
+  assert.match(t, /hace 5 días/);
+  assert.match(t, /cumplas con lo acordado/);
+  assert.match(t, /100\.000/);
+  assert.match(t, /30 días/);
+  assert.ok(!/Tiempo estimado/.test(t));
+  assert.equal(M.plantillaPorEstado('sin_reclamar'), 'sin_reclamar');
+  assert.ok(M.esListo('sin_reclamar') && M.esListo('listo') && !M.esListo('reingreso'));
+});

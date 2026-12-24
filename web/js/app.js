@@ -3,7 +3,7 @@ import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as C from './cripto.js';
 import { $, $$, esc, toast, hoja, confirmar, tiempoRelativo, icono, numero } from './ui.js';
-import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha } from './mensajes.js';
+import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha, esListo } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
@@ -104,7 +104,7 @@ async function router() {
   try {
     if (!partes.length) return await vistaInicio();
     if (partes[0] === 'avisos') return await vistaAvisos();
-    if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null, { completo: partes[1] === 'completo' });
+    if (partes[0] === 'ingreso') return await vistaIngreso(vista(), null, { completo: partes[1] === 'completo' || !!q.get('garantia'), garantiaDe: q.get('garantia') || '' });
     if (partes[0] === 'orden' && partes[2] === 'editar') return await vistaIngreso(vista(), partes[1]);
     if (partes[0] === 'orden') return await vistaOrden(vista(), partes[1], q);
     if (partes[0] === 'ventas' && partes[1] === 'vendidos') return await vistaVentas(vista());
@@ -136,8 +136,8 @@ async function vistaInicio() {
   const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
   const cfg = await N.config();
   const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
-  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo').length;
-  const listos = ordenes.filter((o) => o.estado === 'listo').length;
+  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado) || esListo(o.estado)).length;
+  const listos = ordenes.filter((o) => esListo(o.estado)).length;
   const pagar = recordarPagos(await N.lista('repuestos'), N.ahora());
   vista().innerHTML = `
     ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < N.ahora()) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
@@ -163,14 +163,14 @@ async function vistaInicio() {
     const q = busqueda.trim().toLowerCase();
     const atr = new Set(av.atrasadas.map((o) => o.id));
     const fl = ordenes.filter((o) => {
-      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado) && o.estado !== 'listo') return false;
-      if (filtro === 'listos' && o.estado !== 'listo') return false;
+      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado) && !esListo(o.estado)) return false;
+      if (filtro === 'listos' && !esListo(o.estado)) return false;
       if (filtro === 'entregados' && !['entregado', 'no_reparable'].includes(o.estado)) return false;
       if (!q) return true;
       return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.equipo?.imei, o.equipo?.marca, o.equipo?.modelo]
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
-    if (filtro === 'activos') fl.sort((a, b) => (b.estado === 'listo') - (a.estado === 'listo'));   // los listos para entregar, arriba
+    if (filtro === 'activos') fl.sort((a, b) => esListo(b.estado) - esListo(a.estado));   // los listos para entregar, arriba
     // historial: por fecha de entrega (entregados) o de ingreso (todos), y por técnico
     const conHist = filtro === 'entregados' || filtro === 'todos';
     $('#hist').hidden = !conHist;
@@ -185,7 +185,7 @@ async function vistaInicio() {
         ? `${fl.length} ${filtro === 'entregados' ? 'entregados' : 'equipos'}${hist.tecnico ? ' de ' + hist.tecnico : ''} · ${pesos(total)} en valor de arreglos.`
         : `Elige fechas para revisar ${filtro === 'entregados' ? 'lo entregado' : 'lo que ingresó'} en días anteriores.`;
     }
-    $('#lista').innerHTML = fl.length ? fl.map((o) => (o.estado === 'listo'
+    $('#lista').innerHTML = fl.length ? fl.map((o) => (esListo(o.estado)
       ? `<div class="aviso">${tarjetaOrden(o, atr.has(o.id))}<button class="btn chico" data-entregar="${esc(o.id)}">Entregar y registrar pago</button></div>`
       : tarjetaOrden(o, atr.has(o.id)))).join('')
       : `<div class="vacio">${ordenes.length ? 'No hay equipos con ese filtro.' : 'Aún no hay equipos.<br>Toca <b>+</b> para registrar el primer ingreso.'}</div>`;
@@ -223,7 +223,7 @@ async function vistaInicio() {
 export function tarjetaOrden(o, atrasada = false) {
   const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo';
   const fechaTxt = ['entregado', 'no_reparable'].includes(o.estado) ? (o.entregado_en ? 'Entregado ' + tiempoRelativo(o.entregado_en) : '')
-    : o.estado === 'listo' ? 'Listo ' + tiempoRelativo(o.listo_en)
+    : esListo(o.estado) ? 'Listo ' + tiempoRelativo(o.listo_en)
       : o.fecha_estimada ? (atrasada ? 'Atrasado · ' : 'Entrega ') + tiempoRelativo(o.fecha_estimada) : 'Sin fecha estimada';
   return `<a class="tarjeta" href="#/orden/${esc(o.id)}">
     <div class="t-fila"><span class="num">${esc(o.numero)}</span><span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span></div>
@@ -252,7 +252,7 @@ async function vistaAvisos() {
     ${pagosAgrupados(pagar).map(tarjetaGrupoPago).join('')}` : '') +
     seccion('Pasaron el tiempo estimado', av.atrasadas, 'demora', 'Avísale al cliente que va a tardar más y ponle una nueva fecha.') +
     seccion('Demorados', av.demoradas, 'demora', 'Equipos marcados como demorados (con su motivo).') +
-    seccion(`Listos sin recoger (más de ${cfg.dias_recordatorio} días)`, av.sinRecoger, 'listo', `Recuérdale al cliente que lo recoja. Pasados ${cfg.dias_abandono} días aplica la política de equipos no recogidos.`);
+    seccion(`Listos sin recoger (más de ${cfg.dias_recordatorio} días)`, av.sinRecoger, 'sin_reclamar', `Recuérdale al cliente que lo recoja. Pasados ${cfg.dias_abandono} días aplica la política de equipos no recogidos.`);
   activarPagos(vista(), () => router());
   vista().addEventListener('click', async (e) => {
     const b = e.target.closest('[data-avisar]');

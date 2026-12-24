@@ -26,7 +26,7 @@ TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catal
 ESTADOS_CATALOGO = ("arreglando", "disponible", "reservado", "vendido")
 MODALIDADES = ("contado", "apartado")
 ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
-           "demorado", "listo", "entregado", "no_reparable")
+           "demorado", "listo", "sin_reclamar", "entregado", "no_reparable", "reingreso")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DATOS = 200_000          # bytes de JSON por registro
 FUTURO_MAX_MS = 5 * 60_000   # tolerancia de relojes adelantados

@@ -44,14 +44,22 @@ function activarChips(raiz) {
 }
 
 // ====================== INGRESO / EDICIÓN ======================
-export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
+export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe = '' } = {}) {
   const cfg = await N.config();
   const previa = idOrden ? await db.obtener('ordenes', idOrden) : null;
+  // Reingreso por garantía: se copian cliente, equipo, clave y lo que dejó; la falla y el chequeo son nuevos.
+  const origen = !previa && garantiaDe ? await db.obtener('ordenes', garantiaDe) : null;
   // Rápido: una sola pantalla con lo esencial (nombre, equipo, falla, clave, valor). El resto se
   // agrega después con "Editar datos" o desde el ingreso completo.
   const rapido = !previa && !completo;
-  titulo(previa ? `Editar ${previa.numero}` : rapido ? 'Ingreso rápido' : 'Ingreso completo', true);
-  const o = previa ? structuredClone(previa) : {
+  titulo(previa ? `Editar ${previa.numero}` : origen ? `Reingreso de ${origen.numero}` : rapido ? 'Ingreso rápido' : 'Ingreso completo', true);
+  const o = previa ? structuredClone(previa) : origen ? {
+    tipo: 'garantia', orden_anterior: origen.numero, orden_anterior_id: origen.id,
+    cliente: structuredClone(origen.cliente || {}), equipo: structuredClone(origen.equipo || {}),
+    recepcion: {}, accesorios: [], sim: origen.sim, memoria: origen.memoria,
+    desbloqueo: structuredClone(origen.desbloqueo || { tipo: 'ninguno' }),
+    estado: 'recibido', garantia_dias: cfg.garantia_dias, monto: 0, tecnico: origen.tecnico || '', fotos_nuevas: [],
+  } : {
     tipo: 'reparacion', cliente: {}, equipo: {}, recepcion: {}, accesorios: [], desbloqueo: { tipo: 'ninguno' },
     estado: 'recibido', garantia_dias: cfg.garantia_dias, fotos_nuevas: [],
   };
@@ -311,7 +319,8 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
     if (paso === 1 && !f.e_marca.value.trim() && !f.e_modelo.value.trim()) return 'Escribe al menos la marca o el modelo';
     if (paso === 3) {
       const t = leerChips(el, 'd_tipo') || 'ninguno';
-      const hayGuardada = previa?.desbloqueo?.cifrado && previa.desbloqueo.tipo === t;
+      const base = previa || origen;   // al editar o en un reingreso, la clave ya guardada sirve
+      const hayGuardada = base?.desbloqueo?.cifrado && base.desbloqueo.tipo === t;
       if (t !== 'ninguno' && !desbloqueoTexto && !hayGuardada) return t === 'patron' ? 'Dibuja el patrón' : 'Escribe la clave';
     }
     if (pasos[paso] === 'Firma' && !f.acepta.checked) return 'Marca que el cliente acepta las condiciones';
@@ -343,7 +352,7 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
       if (desbloqueoCambiado && desbloqueoTexto) {
         const k = await clavePIN(null, { crearSiFalta: true });
         desbloqueo = { tipo: tipoDesb, cifrado: { ...(await C.cifrar(k.clave, desbloqueoTexto)), sal: k.sal } };
-      } else desbloqueo = previa?.desbloqueo || { tipo: 'ninguno' };
+      } else desbloqueo = previa?.desbloqueo || (origen?.desbloqueo?.tipo === tipoDesb ? origen.desbloqueo : { tipo: 'ninguno' });
     }
     const recepcion = { observaciones: f.r_obs.value.trim() };
     for (const [k] of CHEQUEO) recepcion[k] = leerChips(el, 'r_' + k);
@@ -351,6 +360,7 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
       ...(previa || {}),
       tipo: leerChips(el, 'tipo') || 'reparacion',
       orden_anterior: f.orden_anterior.value.trim(),
+      ...(origen ? { orden_anterior_id: origen.id, tecnico: o.tecnico || '' } : {}),
       cliente: { nombre: f.c_nombre.value.trim(), whatsapp: f.c_whatsapp.value.trim(), correo: f.c_correo.value.trim(), documento: f.c_documento.value.trim(), otro_contacto: f.c_otro.value.trim() },
       equipo: { marca: f.e_marca.value.trim(), modelo: f.e_modelo.value.trim(), color: f.e_color.value.trim(), imei: f.e_imei.value.trim() },
       accesorios: leerChips(el, 'accesorios'), sim: f.sim.value, memoria: f.memoria.value,
@@ -380,6 +390,12 @@ export async function vistaIngreso(el, idOrden, { completo = false } = {}) {
         texto: datos.abono ? `Equipo recibido · abonó ${M.pesos(datos.abono)} (${metodo})` : 'Equipo recibido',
         ...(datos.abono ? { pago_monto: datos.abono, pago_metodo: metodo } : {}),
       });
+      if (origen) {   // la orden anterior queda marcada como reingreso, con el enlace a la nueva
+        const ant = await db.obtener('ordenes', origen.id);
+        await N.guardar('ordenes', { ...ant, estado: 'reingreso', reingreso_id: guardada.id, reingreso_numero: guardada.numero, reingreso_en: ahora });
+        await N.guardar('eventos', { orden_id: origen.id, tipo: 'estado', estado: 'reingreso', fecha: ahora, autor: N.estado.dispositivo.nombre,
+          texto: `Reingreso por garantía: orden ${guardada.numero}${datos.falla ? ' · ' + datos.falla : ''}` });
+      }
       toast(`Orden ${guardada.numero} guardada`, 'ok');
       location.replace(`#/orden/${guardada.id}?nuevo=1`);
     } else {
@@ -417,13 +433,15 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       ${o.estado === 'demorado' && o.motivo_demora ? `<p class="sec">Motivo: ${esc(o.motivo_demora)}</p>` : ''}
       <p class="${atrasada ? 'rojo' : 'sec'}">${icono('reloj')} ${o.fecha_estimada ? (atrasada ? 'Atrasado: era para ' : 'Entrega estimada: ') + esc(M.fecha(o.fecha_estimada)) : 'Sin fecha estimada'}</p>
       <p class="sec tecnico">${icono('tecnico', 'mini')} Técnico: <b class="${o.tecnico ? '' : 'naranja'}">${esc(o.tecnico || 'sin asignar')}</b> <button type="button" class="btn sec chico" id="b-tecnico">${o.tecnico ? 'Cambiar' : 'Asignar'}</button></p>
-      ${o.tipo && o.tipo !== 'reparacion' ? `<p class="etiqueta">${esc(TIPOS.find((t) => t[0] === o.tipo)?.[1] || o.tipo)}${o.orden_anterior ? ' · Orden anterior ' + esc(o.orden_anterior) : ''}</p>` : ''}
+      ${o.tipo && o.tipo !== 'reparacion' ? `<p class="etiqueta">${esc(TIPOS.find((t) => t[0] === o.tipo)?.[1] || o.tipo)}${o.orden_anterior ? ' · Orden anterior ' + (o.orden_anterior_id ? `<a class="enlace" href="#/orden/${esc(o.orden_anterior_id)}">${esc(o.orden_anterior)}</a>` : esc(o.orden_anterior)) : ''}</p>` : ''}
     </div>
     <div class="fila-botones">
       <button class="btn" id="b-estado">Cambiar estado</button>
       <button class="btn sec" id="b-msg">${icono('wa')} Mensaje</button>
     </div>
-    ${M.ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo' ? `<button class="btn ${o.estado === 'listo' ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
+    ${M.ESTADOS_ABIERTOS.includes(o.estado) || M.esListo(o.estado) ? `<button class="btn ${M.esListo(o.estado) ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
+    ${o.estado === 'entregado' ? `<button class="btn sec" id="b-reingreso">${icono('tecnico')} Reingreso por garantía</button>` : ''}
+    ${o.reingreso_id ? `<a class="btn sec" href="#/orden/${esc(o.reingreso_id)}">Ver el reingreso ${esc(o.reingreso_numero || '')}</a>` : ''}
     ${o.estado === 'entregado' && o.pago_final ? `<p class="sec chico centro">Pagado ${esc(M.pesos(o.pago_final.monto))} en ${esc(o.pago_final.metodo)} · ${esc(M.fecha(o.entregado_en))}</p>` : ''}
     <div class="rejilla">
     <div class="tarjeta-plana">
@@ -499,6 +517,9 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   $('#b-estado', el).addEventListener('click', () => cambiarEstado(o, el));
   $('#b-tecnico', el).addEventListener('click', async () => { if (await elegirTecnico(o)) vistaOrden(el, id); });
   $('#b-msg', el).addEventListener('click', () => abrirMensajeria({ tipo: 'orden', registro: o, plantilla: M.plantillaPorEstado(o.estado) }));
+  $('#b-reingreso', el)?.addEventListener('click', async () => {
+    if (await confirmar(`¿Registrar un reingreso por garantía de ${o.numero}? Se copian el cliente y el equipo; anotas la falla nueva.`, 'Sí, registrar')) location.hash = `#/ingreso/completo?garantia=${o.id}`;
+  });
   $('#b-entregar', el)?.addEventListener('click', () => entregar(o, () => vistaOrden(el, id)));
   $('#b-novedad', el).addEventListener('click', () => novedad(o, el));
   $('#b-abono', el)?.addEventListener('click', async () => {
@@ -641,7 +662,8 @@ async function ponerEstado(o, estado, el) {
     if (nueva) cambios.fecha_estimada = nueva;
     texto += motivo ? `: ${motivo.trim()}` : '';
   }
-  if (estado === 'listo') cambios.listo_en = N.ahora();
+  if (estado === 'reingreso') { location.hash = `#/ingreso/completo?garantia=${o.id}`; return; }
+  if (estado === 'listo' || (estado === 'sin_reclamar' && !actual.listo_en)) cambios.listo_en = actual.listo_en && estado === 'sin_reclamar' ? actual.listo_en : N.ahora();
   // quien lo pone en reparación o lo deja listo queda como el técnico (se puede cambiar)
   if (['en_reparacion', 'listo'].includes(estado) && !actual.tecnico) cambios.tecnico = N.estado.dispositivo.nombre;
   if (estado === 'no_reparable') cambios.entregado_en = N.ahora();

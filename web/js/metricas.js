@@ -231,10 +231,11 @@ export function pagosAgrupados(pendientes) {
 // (recibido_por, autor de los eventos, vendido_por, registrado_por) y en `tecnico` de la orden.
 
 const SIN = 'Sin técnico';
-const ESTADOS_CERRADOS = ['entregado', 'no_reparable'];
+const ESTADOS_CERRADOS = ['entregado', 'no_reparable', 'reingreso'];
+const esListo = (e) => e === 'listo' || e === 'sin_reclamar';
 
 /** Cuándo quedó arreglado un equipo (listo para recoger o, si se entregó de una, al entregar). */
-export const arregladoEn = (o) => (['listo', 'entregado'].includes(o.estado) ? (o.listo_en || (o.estado === 'entregado' ? o.entregado_en : null)) : null);
+export const arregladoEn = (o) => (['listo', 'sin_reclamar', 'entregado', 'reingreso'].includes(o.estado) ? (o.listo_en || (o.estado === 'entregado' ? o.entregado_en : null)) : null);
 
 /** Lo que pasó en el taller, del más nuevo al más viejo: historial de órdenes, ventas y repuestos sin orden. */
 export function actividad({ ordenes = [], eventos = [], ventas = [], repuestos = [] }, desde = 0, hasta = Infinity, autor = null) {
@@ -307,10 +308,10 @@ export function cierreDia(datos, desde, hasta, ahora = Date.now()) {
     gananciaEntregados: entregadas.reduce((s, o) => s + margenOrden(o, repuestos).ganancia, 0),
     tecnicos: porTecnico(datos, desde, hasta),
     pendiente: {
-      enTaller: abiertas.filter((o) => o.estado !== 'listo').length,
+      enTaller: abiertas.filter((o) => !esListo(o.estado)).length,
       porEstado,
-      atrasadas: abiertas.filter((o) => o.estado !== 'listo' && o.fecha_estimada && o.fecha_estimada < ahora).length,
-      listos: vivas.filter((o) => o.estado === 'listo').length,
+      atrasadas: abiertas.filter((o) => !esListo(o.estado) && o.fecha_estimada && o.fecha_estimada < ahora).length,
+      listos: vivas.filter((o) => esListo(o.estado)).length,
       porCobrar: abiertas.reduce((s, o) => s + Math.max(0, (Number(o.monto) || 0) - (Number(o.abono) || 0)), 0),
       deben: vivas.filter((o) => o.estado === 'entregado' && (Number(o.monto) || 0) > (Number(o.abono) || 0)),
       repuestosPorPagar: pend.reduce((s, r) => s + costo(r), 0),

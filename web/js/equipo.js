@@ -202,7 +202,7 @@ export async function vistaCierre(el, q) {
         <h3>${icono('reloj')} Lo pendiente ${esHoy ? 'ahora' : '(hoy, no de ese día)'}</h3>
         <dl class="datos">
           <dt>En el taller sin terminar</dt><dd><a href="#/">${p.enTaller}</a></dd>
-          ${p.porEstado.filter((x) => x.nombre !== 'listo').map((x) => `<dt class="sec">· ${esc(M.ESTADOS[x.nombre] || x.nombre)}</dt><dd>${x.n}</dd>`).join('')}
+          ${p.porEstado.filter((x) => !M.esListo(x.nombre)).map((x) => `<dt class="sec">· ${esc(M.ESTADOS[x.nombre] || x.nombre)}</dt><dd>${x.n}</dd>`).join('')}
           <dt>Atrasados</dt><dd class="${p.atrasadas ? 'rojo' : ''}"><a href="#/avisos">${p.atrasadas}</a></dd>
           <dt>Listos sin recoger</dt><dd>${p.listos}</dd>
           <dt>Por cobrar (en taller)</dt><dd class="naranja">${esc(M.pesos(p.porCobrar))}</dd>

@@ -7,9 +7,13 @@ export const ESTADOS = {
   en_reparacion: 'En reparación',
   demorado: 'Demorado',
   listo: 'Listo para recoger',
+  sin_reclamar: 'Listo sin reclamar',
   entregado: 'Entregado',
   no_reparable: 'No reparable',
+  reingreso: 'Reingreso por garantía',
 };
+/** Listo para entregar: recién terminado o ya avisado y sin reclamar. */
+export const esListo = (e) => e === 'listo' || e === 'sin_reclamar';
 export const ESTADOS_ABIERTOS = ['recibido', 'diagnostico', 'esperando_repuesto', 'en_reparacion', 'demorado'];
 
 export const PLANTILLAS = {
@@ -20,6 +24,7 @@ export const PLANTILLAS = {
   actualizacion: 'Novedad / actualización',
   demora: 'Va a tardar más',
   listo: 'Listo para recoger',
+  sin_reclamar: 'Listo sin reclamar (recordatorio)',
   entregado: 'Entregado',
   no_reparable: 'No reparable',
 };
@@ -69,7 +74,7 @@ export function responsabilidades(o = {}) {
 export function plantillaPorEstado(e) {
   return {
     recibido: 'recibido', diagnostico: 'revision', esperando_repuesto: 'repuesto', en_reparacion: 'reparacion',
-    demorado: 'demora', listo: 'listo', entregado: 'entregado', no_reparable: 'no_reparable',
+    demorado: 'demora', listo: 'listo', sin_reclamar: 'sin_reclamar', entregado: 'entregado', no_reparable: 'no_reparable',
   }[e] || 'actualizacion';
 }
 
@@ -151,7 +156,7 @@ function ficha(o, taller, { conFalla = true } = {}) {
   if (conFalla && o.falla) l.push(`*Por qué lo trae:* ${o.falla}`);
   if (o.diagnostico) l.push(`*Diagnóstico:* ${o.diagnostico}`);
   l.push(`*Estado:* ${ESTADOS[o.estado] || o.estado}${o.estado === 'demorado' && o.motivo_demora ? ` (${o.motivo_demora})` : ''}`);
-  if (!['listo', 'entregado', 'no_reparable'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
+  if (!['listo', 'sin_reclamar', 'entregado', 'no_reparable', 'reingreso'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
   const monto = Number(o.monto) || 0;
   if (monto > 0) {
     l.push(`*Valor:* ${pesos(monto)} · *Abono:* ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}`);
@@ -223,6 +228,16 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
       p.push(`¡Hola ${nombre}! ✅ Tu equipo está listo. Puedes venir por él cuando quieras${taller.horario ? ' en nuestro horario' : ''}.`);
       if (taller.direccion) p.push(`📍 *Dónde recogerlo:* ${taller.direccion}${taller.horario ? `\n🕘 ${taller.horario}` : ''}`);
       break;
+    case 'sin_reclamar': {
+      const desde = o.listo_en ? fecha(o.listo_en, false) : '';
+      const dias = o.listo_en ? Math.max(1, Math.floor((Date.now() - o.listo_en) / DIA)) : 0;
+      p.push(`Hola ${nombre}, te escribimos de ${taller.nombre || 'el taller'}. Tu equipo está *listo desde el ${desde || 'día que te avisamos'}*${dias ? ` (hace ${dias} ${dias === 1 ? 'día' : 'días'})` : ''} y todavía no has pasado por él.`);
+      const saldo = Math.max(0, (Number(o.monto) || 0) - (Number(o.abono) || 0));
+      p.push(`Necesitamos que pases a recogerlo lo antes posible y cumplas con lo acordado${saldo ? `: el saldo pendiente es de *${pesos(saldo)}*` : ''}. Si no puedes venir, respóndenos para acordar el día.`);
+      if (taller.direccion) p.push(`📍 *Dónde recogerlo:* ${taller.direccion}${taller.horario ? `\n🕘 ${taller.horario}` : ''}`);
+      if (taller.dias_abandono) p.push(`⚠️ Recuerda: pasados ${taller.dias_abandono} días desde que el equipo quedó listo, no nos hacemos responsables por él, según las condiciones que aceptaste al dejarlo.`);
+      break;
+    }
     case 'entregado':
       p.push(`Hola ${nombre}, gracias por confiar en ${taller.nombre || 'nosotros'}. Te entregamos tu equipo. 🙌`);
       break;
@@ -331,7 +346,7 @@ export function avisos(ordenes, ahora = Date.now(), diasAbandono = 30) {
     if (o.borrado) continue;
     if (ESTADOS_ABIERTOS.includes(o.estado) && o.fecha_estimada && o.fecha_estimada < ahora) atrasadas.push(o);
     if (o.estado === 'demorado') demoradas.push(o);
-    if (o.estado === 'listo' && o.listo_en && ahora - o.listo_en > (Number(diasAbandono) || 30) * DIA) sinRecoger.push(o);
+    if (esListo(o.estado) && o.listo_en && ahora - o.listo_en > (Number(diasAbandono) || 30) * DIA) sinRecoger.push(o);
   }
   atrasadas.sort((a, b) => a.fecha_estimada - b.fecha_estimada);
   return { atrasadas, sinRecoger, demoradas };

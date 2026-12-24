@@ -100,7 +100,7 @@ export function activarPagos(raiz, despues) {
 export async function formRepuesto({ orden = null, repuesto = null } = {}) {
   const todos = await N.lista('repuestos');
   const ordenes = orden ? [orden] : (await N.lista('ordenes'))
-    .filter((o) => (M.ESTADOS_ABIERTOS.includes(o.estado) || o.estado === 'listo') || o.id === repuesto?.orden_id)
+    .filter((o) => (M.ESTADOS_ABIERTOS.includes(o.estado) || M.esListo(o.estado)) || o.id === repuesto?.orden_id)
     .sort((a, b) => b.recibido_en - a.recibido_en);
   const r = repuesto || { modalidad: 'contado', fecha: N.ahora(), comprado: true, orden_id: orden?.id || '' };
   const unicos = (k) => [...new Set(todos.map((x) => x[k]).filter(Boolean))].slice(0, 30);

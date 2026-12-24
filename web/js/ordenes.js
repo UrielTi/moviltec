@@ -70,7 +70,7 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
   const pasos = previa ? PASOS.slice(0, 5) : PASOS;
   let firma = null;
 
-  el.innerHTML = `${previa ? '' : `<div class="chips modo"><a class="chip ${rapido ? 'on' : ''}" href="#/ingreso">Rápido</a><a class="chip ${rapido ? '' : 'on'}" href="#/ingreso/completo">Completo (chequeo, fotos)</a></div>`}
+  el.innerHTML = `${previa ? '' : `<div class="chips modo"><a class="chip ${rapido ? 'on' : ''}" href="#/ingreso">Rápido</a><a class="chip ${rapido ? '' : 'on'}" href="#/ingreso/completo">Completo (chequeo, firma)</a></div>`}
     <div class="pasos" id="pasos" ${rapido ? 'hidden' : ''}>${pasos.map((p, i) => `<span data-i="${i}">${i + 1}. ${p}</span>`).join('')}</div>
     <form id="f-ing" class="pila ${rapido ? 'rapido' : ''}" novalidate autocomplete="off">
     <section data-paso="0" class="pila">
@@ -101,9 +101,9 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
       </div>
     </section>
     <section data-paso="2" class="pila" hidden>
-      <h2>Estado al recibir</h2>
-      ${CHEQUEO.map(([k, t, ops]) => `<div class="chequeo"><span>${t}</span>${chips('r_' + k, ops, M.normalizarChequeo(o.recepcion[k]))}</div>`).join('')}
-      <label class="lbl">Observaciones<textarea class="campo" name="r_obs" rows="2">${esc(o.recepcion.observaciones)}</textarea></label>
+      <h2 class="sc">Estado al recibir</h2>
+      ${CHEQUEO.map(([k, t, ops]) => `<div class="chequeo sc"><span>${t}</span>${chips('r_' + k, ops, M.normalizarChequeo(o.recepcion[k]))}</div>`).join('')}
+      <label class="lbl sc">Observaciones<textarea class="campo" name="r_obs" rows="2">${esc(o.recepcion.observaciones)}</textarea></label>
       <h3>Fotos del equipo (opcional)</h3>
       <div class="fotos" id="fotos-nuevas"></div>
       <label class="btn sec">${icono('camara')} Tomar o elegir fotos<input type="file" accept="image/*" multiple hidden id="in-fotos"></label>
@@ -282,7 +282,7 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
 
   const irA = (i) => {
     if (rapido) {
-      $$('section[data-paso]', el).forEach((s) => { s.hidden = s.dataset.paso === '2'; });
+      $$('section[data-paso]', el).forEach((s) => { s.hidden = false; });   // en la 2 solo se ven las fotos
       $('#b-atras', el).textContent = 'Cancelar';
       $('#b-sig', el).textContent = 'Guardar ingreso';
       $('#condiciones', el).innerHTML = condicionesTexto().map((t) => `<p>${esc(t)}</p>`).join('');
@@ -482,6 +482,8 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
         ${conInversion ? `<dt>Invertido${reps.length ? ' (con repuestos)' : ''}</dt><dd>${M.pesos(mg.invertido)}</dd><dt>Ganancia</dt><dd class="${mg.ganancia < 0 ? 'rojo' : ''}">${M.pesos(mg.ganancia)}${mg.porcentaje != null ? ` · ${mg.porcentaje}%` : ''}</dd>` : ''}
         <dt>Garantía</dt><dd>${Number(o.garantia_dias) || 0} días</dd>
       </dl>
+      ${(o.ajustes_precio || []).length ? `<div class="ajustes"><span class="sec chico">Cambios de precio${o.monto_original != null ? ' · precio inicial ' + esc(M.pesos(o.monto_original)) : ''}</span>${o.ajustes_precio.map((a) => `<p class="chico">${esc(textoAjuste(a))}<small class="sec"> · ${esc(M.fecha(a.fecha))}${a.autor ? ' · ' + esc(a.autor) : ''}</small></p>`).join('')}</div>` : ''}
+      ${o.estado !== 'entregado' && o.estado !== 'anulado' ? '<button class="btn sec chico" id="b-precio">Cambiar precio (agregado, descuento)</button>' : ''}
       ${M.saldo(o) > 0 && o.estado !== 'entregado' ? '<button class="btn sec chico" id="b-abono">Registrar abono</button>' : ''}
     </div>
     <div class="tarjeta-plana" id="o-reps">
@@ -549,6 +551,21 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   });
   $('#b-entregar', el)?.addEventListener('click', () => entregar(o, () => vistaOrden(el, id)));
   $('#b-novedad', el).addEventListener('click', () => novedad(o, el));
+  $('#b-precio', el)?.addEventListener('click', async () => {
+    const actual = await db.obtener('ordenes', id);
+    const aj = await pedirPrecio(actual);
+    if (!aj) return;
+    const ahora = N.ahora(), quien = N.estado.dispositivo?.nombre || '';
+    const ajuste = { ...aj, fecha: ahora, autor: quien };
+    await N.guardar('ordenes', {
+      ...actual, monto: aj.despues,
+      monto_original: actual.monto_original ?? (Number(actual.monto) || 0),
+      ajustes_precio: [...(actual.ajustes_precio || []), ajuste],
+    });
+    await N.guardar('eventos', { orden_id: id, tipo: 'precio', fecha: ahora, autor: quien, texto: textoAjuste(ajuste) });
+    toast(`Nuevo valor: ${M.pesos(aj.despues)}`, 'ok');
+    vistaOrden(el, id);
+  });
   $('#b-abono', el)?.addEventListener('click', async () => {
     const pago = await pedirPago('Registrar abono', M.saldo(o), { sugerir: false });
     if (!pago) return;
@@ -640,6 +657,62 @@ export async function elegirTecnico(o) {
 }
 
 /** ¿Cuánto más se demora? Minutos, horas o días; devuelve la nueva fecha estimada o null. */
+const TIPOS_AJUSTE = [['agregado', 'Se le agregó algo'], ['descuento', 'Descuento'], ['cambio', 'Cambió el precio']];
+export function textoAjuste(a) {
+  const dif = a.despues - a.antes;
+  const cuanto = `${dif >= 0 ? '+' : '−'}${M.pesos(Math.abs(dif))}`;
+  const que = a.tipo === 'agregado' ? `Se agregó${a.motivo ? ': ' + a.motivo : ''}` : a.tipo === 'descuento' ? `Descuento${a.porcentaje ? ' del ' + a.porcentaje + '%' : ''}${a.motivo ? ' (' + a.motivo + ')' : ''}` : `Cambió el precio${a.motivo ? ': ' + a.motivo : ''}`;
+  return `${que} · ${cuanto} · de ${M.pesos(a.antes)} a ${M.pesos(a.despues)}`;
+}
+
+function pedirPrecio(o) {
+  return new Promise((listo) => {
+    const antes = Number(o.monto) || 0, abonado = Number(o.abono) || 0;
+    let tipo = antes ? 'agregado' : 'cambio', unidad = 'pesos', res = null, aceptado = false;
+    const { el: h, cerrar } = hoja(`
+      <h3>Cambiar el precio</h3>
+      <p class="sec">Valor actual: <b>${antes ? esc(M.pesos(antes)) : 'por definir'}</b>${abonado ? ' · abonó ' + esc(M.pesos(abonado)) : ''}</p>
+      <div class="chips envolver" id="p-tipo">${TIPOS_AJUSTE.map(([k, t]) => `<button type="button" class="chip ${k === tipo ? 'on' : ''}" data-t="${k}">${t}</button>`).join('')}</div>
+      <label class="lbl"><span id="p-lbl"></span><input class="campo grande" id="p-valor" inputmode="numeric" placeholder="$"></label>
+      <div class="chips" id="p-unidad" hidden><button type="button" class="chip on" data-u="pesos">En pesos</button><button type="button" class="chip" data-u="pct">En %</button></div>
+      <label class="lbl"><span id="p-mlbl"></span><input class="campo" id="p-motivo"></label>
+      <p id="p-res" class="sec"></p>
+      <div class="fila-botones"><button class="btn sec" data-cerrar>Cancelar</button><button class="btn" id="p-ok">Guardar precio</button></div>`,
+    { alCerrar: () => listo(aceptado ? res : null) });
+    const pintar = () => {
+      $$('#p-tipo .chip', h).forEach((c) => c.classList.toggle('on', c.dataset.t === tipo));
+      $('#p-unidad', h).hidden = tipo !== 'descuento';
+      $('#p-lbl', h).textContent = tipo === 'agregado' ? '¿Cuánto se suma?' : tipo === 'descuento' ? (unidad === 'pct' ? '¿Qué porcentaje de descuento?' : '¿Cuánto se descuenta?') : 'Nuevo valor total del arreglo';
+      $('#p-valor', h).placeholder = tipo === 'descuento' && unidad === 'pct' ? '%' : '$';
+      $('#p-mlbl', h).textContent = tipo === 'agregado' ? '¿Qué se le agregó?' : tipo === 'descuento' ? 'Motivo (opcional)' : '¿Por qué cambió?';
+      $('#p-motivo', h).placeholder = tipo === 'agregado' ? 'Ej. cambio de batería, vidrio templado' : tipo === 'descuento' ? 'Ej. cliente frecuente' : 'Ej. el repuesto subió, era otra falla';
+      const n = numero($('#p-valor', h).value);
+      let despues = null, porcentaje = 0;
+      if (n > 0 || (tipo === 'cambio' && $('#p-valor', h).value.trim() !== '')) {
+        if (tipo === 'agregado') despues = antes + n;
+        else if (tipo === 'descuento') { if (unidad === 'pct') { porcentaje = Math.min(n, 100); despues = Math.round(antes * (1 - porcentaje / 100)); } else despues = Math.max(0, antes - n); }
+        else despues = n;
+      }
+      res = despues == null ? null : { tipo, antes, despues, porcentaje, motivo: $('#p-motivo', h).value.trim() };
+      const r = $('#p-res', h);
+      if (!res) { r.textContent = ''; return; }
+      const saldo = despues - abonado;
+      r.innerHTML = `Nuevo valor: <b>${esc(M.pesos(despues))}</b> · ${saldo >= 0 ? 'saldo ' + esc(M.pesos(saldo)) : '<span class="rojo">abonó de más: hay que devolverle ' + esc(M.pesos(-saldo)) + '</span>'}`;
+    };
+    $('#p-tipo', h).addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b) return; tipo = b.dataset.t; pintar(); $('#p-valor', h).focus(); });
+    $('#p-unidad', h).addEventListener('click', (e) => { const b = e.target.closest('[data-u]'); if (!b) return; unidad = b.dataset.u; $$('#p-unidad .chip', h).forEach((c) => c.classList.toggle('on', c === b)); pintar(); });
+    $('#p-valor', h).addEventListener('input', pintar);
+    $('#p-motivo', h).addEventListener('input', pintar);
+    $('#p-ok', h).addEventListener('click', () => {
+      if (!res) return toast('Escribe el valor', 'error');
+      if (res.despues === antes) return toast('El precio queda igual', 'error');
+      if (tipo !== 'descuento' && !res.motivo) return toast(tipo === 'agregado' ? 'Escribe qué se le agregó' : 'Escribe por qué cambió', 'error');
+      aceptado = true; cerrar();
+    });
+    pintar();
+  });
+}
+
 function pedirDemora(anterior) {
   return new Promise((listo) => {
     let valor = null, aceptado = false;

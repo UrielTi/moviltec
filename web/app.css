@@ -455,3 +455,5 @@ h2 small.sec { font-size: .75rem; font-weight: 500; }
 .btn.peligro { color: var(--rojo); }
 .tarjeta.registro.anulada { border-color: #5a1e22; opacity: .85; }
 .tarjeta.registro p { margin: 2px 0; }
+.ajustes { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--borde); padding-top: 8px; }
+.ajustes p { margin: 0; }

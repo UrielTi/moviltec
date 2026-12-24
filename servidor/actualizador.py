@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 
 REPO = "UrielTi/moviltec"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_ETIQUETAS = f"https://api.github.com/repos/{REPO}/tags?per_page=100"
 REINICIAR = 75                 # código de salida que iniciar.bat entiende como «abrir de nuevo»
 MAX_ZIP = 60 * 1024 * 1024
 NO_TOCAR = {"datos", ".venv", ".git", "node_modules", "__pycache__"}
@@ -46,18 +47,38 @@ def _pedir(url: str, limite: int) -> bytes:
     return datos
 
 
+def _etiqueta_mas_nueva(pedir) -> str:
+    """La etiqueta vX.Y.Z más nueva del repositorio, aunque no tenga *release* (o "" si no se pudo)."""
+    try:
+        lista = json.loads(pedir(API_ETIQUETAS, 2 * 1024 * 1024))
+    except Exception:  # noqa: BLE001
+        return ""
+    if not isinstance(lista, list):
+        return ""
+    validas = [str(t.get("name") or "") for t in lista if isinstance(t, dict) and ETIQUETA.match(str(t.get("name") or ""))]
+    return max(validas, key=numero, default="")
+
+
 def buscar(version_actual: str, pedir=_pedir) -> dict:
-    """¿Hay una versión más nueva publicada? Sin internet devuelve hay=False con el motivo."""
+    """¿Hay una versión más nueva publicada? Mira el último *release* y también las etiquetas vX.Y.Z,
+    para que baste con subir la etiqueta. Sin internet devuelve hay=False con el motivo."""
+    etiqueta, notas, error = "", "", ""
     try:
         r = json.loads(pedir(API, 2 * 1024 * 1024))
         etiqueta = str(r.get("tag_name") or "")
-        nueva = numero(etiqueta)
+        numero(etiqueta)
+        notas = str(r.get("body") or "")[:4000]
     except ErrorActualizacion as e:
-        return {"hay": False, "error": str(e)}
-    except Exception:  # noqa: BLE001  sin internet, GitHub caído, etc.
-        return {"hay": False, "error": "No se pudo consultar GitHub (¿hay internet?)"}
-    return {"hay": nueva > numero(version_actual), "version": etiqueta.lstrip("v"), "etiqueta": etiqueta,
-            "notas": str(r.get("body") or "")[:4000], "actual": version_actual}
+        etiqueta, error = "", str(e)
+    except Exception:  # noqa: BLE001  sin internet, GitHub caído, sin releases…
+        etiqueta, error = "", "No se pudo consultar GitHub (¿hay internet?)"
+    por_etiqueta = _etiqueta_mas_nueva(pedir)
+    if por_etiqueta and (not etiqueta or numero(por_etiqueta) > numero(etiqueta)):
+        etiqueta, notas = por_etiqueta, ""
+    if not etiqueta:
+        return {"hay": False, "error": error or "No hay versiones publicadas"}
+    return {"hay": numero(etiqueta) > numero(version_actual), "version": etiqueta.lstrip("v"), "etiqueta": etiqueta,
+            "notas": notas, "actual": version_actual}
 
 
 def url_zip(etiqueta: str) -> str:

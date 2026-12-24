@@ -39,6 +39,21 @@ class TestVersiones(unittest.TestCase):
         self.assertEqual((r["hay"], r["version"], r["notas"]), (True, "1.2.0", "Arreglos"))
         self.assertFalse(A.buscar("1.2.0", pedir)["hay"])
 
+    def test_encuentra_etiqueta_sin_release(self):
+        def pedir(url, lim):
+            if "tags" in url:
+                return json.dumps([{"name": "v1.6.2"}, {"name": "v1.10.0"}, {"name": "prueba"}, {"name": "v1.3.1"}]).encode()
+            return json.dumps({"tag_name": "v1.3.1", "body": "Viejo"}).encode()
+        r = A.buscar("1.3.1", pedir)
+        self.assertEqual((r["hay"], r["etiqueta"], r["version"]), (True, "v1.10.0", "1.10.0"))
+        self.assertFalse(A.buscar("1.10.0", pedir)["hay"])
+
+        def sin_release(url, lim):
+            if "tags" in url:
+                return json.dumps([{"name": "v1.6.3"}]).encode()
+            raise OSError("404")
+        self.assertEqual(A.buscar("1.6.2", sin_release)["etiqueta"], "v1.6.3")
+
     def test_sin_internet_no_rompe(self):
         def falla(url, lim):
             raise OSError("sin red")

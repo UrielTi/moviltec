@@ -55,8 +55,9 @@ con el botón **Actualizar ahora**: baja la versión publicada, cambia solo los 
 del PC la próxima vez que se conectan.
 
 Para publicar una versión: subir `VERSION` en `servidor/moviltec.py` **y** en `web/sw.js`, correr
-`probar.bat`, hacer commit, crear la etiqueta `vX.Y.Z`, subirla y crear el *release* en GitHub con
-esa etiqueta.
+`probar.bat`, hacer commit, crear la etiqueta `vX.Y.Z` y subirla (`git push origin vX.Y.Z`). El botón «Actualizar
+ahora» del PC encuentra la etiqueta aunque no tenga *release*; el *release* es opcional y sirve para
+mostrar las novedades en el panel.
 
 ## Qué incluye
 

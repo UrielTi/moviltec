@@ -32,7 +32,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -259,6 +259,11 @@ def crear_manejador(est: Estado):
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
                     return self._json(200, self._estado_admin())
+                if p == "/api/admin/deudas":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    return self._json(200, {"usuarios": est.base.deudas_por_usuario(),
+                                            "dispositivos": [d for d in est.base.equipo() if not d["revocado"]]})
                 if p == "/api/admin/actualizacion":
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
@@ -306,6 +311,11 @@ def crear_manejador(est: Estado):
                         return self._json(403, {"error": "Solo desde el PC"})
                     est.revisar_remoto()
                     return self._json(200, self._estado_admin())
+                if p == "/api/admin/pasar-deudas":
+                    if not self._es_local():
+                        return self._json(403, {"error": "Solo desde el PC"})
+                    d = self._cuerpo_json()
+                    return self._json(200, {"pasadas": est.base.pasar_deudas(str(d.get("de") or ""), str(d.get("a") or ""))})
                 if p == "/api/admin/codigo":
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})

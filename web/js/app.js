@@ -89,6 +89,9 @@ async function hojaEstado() {
     const e = N.estado;
     const [p, equipo, vApp, vPC] = await Promise.all([N.detallePendientes(), N.equipo(), N.versionApp(), db.meta('version_pc', '')]);
     const vGit = (await db.meta('version_github', null))?.v || '';
+    const protegido = await navigator.storage?.persisted?.().catch(() => false);
+    const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const totalPend = Object.values(p).reduce((s, n) => s + n, 0) - (p.ingresos || 0);
     const otros = totalPend - (p.ordenes || 0) - (p.archivos || 0) - (p.fotos || 0);   // cada foto ya cuenta en archivos
     const conexion = !e.dispositivo ? ['off', 'Este celular no está emparejado con el PC.']
@@ -124,6 +127,13 @@ async function hojaEstado() {
         <p class="sec chico">Cuando algo llega al PC, cada celular lo recibe en su siguiente sincronización: cada 20 segundos si tiene la app abierta, o apenas la abra.</p>
         ${otrosDisp.length ? `<ul class="lista-est">${otrosDisp.map((d) => `<li><b>${esc(d.nombre)}</b> <span class="sec">· ${d.ultimo_sync ? 'se conectó ' + esc(tiempoRelativo(d.ultimo_sync)) + (RED[d.red] ? ' ' + RED[d.red] : '') : 'nunca se ha conectado'}</span></li>`).join('')}</ul>
           <p class="sec chico">Si alguien se conectó antes de tu último cambio, todavía no lo tiene.</p>` : ''}
+      </div>
+      <div class="tarjeta-plana">
+        <h3>${icono('candado', 'mini')} Tus datos</h3>
+        <p class="sec chico">Todo lo que ya subió está guardado en el PC del taller: si este celular se daña, se pierde o lo cambias, no se pierde nada. Empareja el nuevo y (si tenías deudas) pásaselas desde el Panel del PC.</p>
+        <p class="${instalada && protegido !== false ? 'verde' : 'naranja'} chico">${instalada ? 'App instalada' : 'La app no está instalada'}${protegido ? ' · el celular no borrará sus datos' : ''}.</p>
+        ${!instalada ? `<p class="sec chico">${esIOS ? 'En iPhone instálala: en Safari toca Compartir › "Agregar a inicio". Si no, iOS puede borrar lo guardado en el celular si pasan días sin abrirla.' : 'En Android instálala: en Chrome toca ⋮ › "Instalar app". Así el celular no borra sus datos cuando falta espacio.'}</p>` : ''}
+        ${totalPend ? '<p class="naranja chico">Ojo: hay cambios que aún no han subido al PC. No desinstales ni borres la app hasta que suban.</p>' : ''}
       </div>
       <div class="tarjeta-plana">
         <h3>Versión</h3>

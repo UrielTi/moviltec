@@ -67,6 +67,7 @@ export async function vistaDeudas(el) {
         : `💡 Con lo que te queda ya cubres lo que vence en 30 días. Separa ya esos ${esc(M.pesos(plan.total))} para que no se gasten, y lo que sobre ahórralo para el próximo mes (${esc(M.pesos(plan.mensual))} fijos).`}
         ${plan.mensual ? ` Tus gastos fijos piden <b>${esc(M.pesos(plan.porDiaMensual))} diarios</b>; quedan ${diasMes} días de este mes.` : ''}</p>
     </div>` : ''}
+    <p class="sec chico">${icono('candado', 'mini')} Son tuyas: solo las ves en este celular. Quedan guardadas en el PC del taller, así que si cambias de celular no se pierden (en el PC: Panel › Deudas de cada usuario › Pasar).</p>
     <a class="btn" href="#/deudas/nueva">+ Anotar deuda o gasto</a>
     <div class="lista">${lista.length ? lista.map(({ d, e }) => `
       <div class="tt deuda ${e.estado === 'vencida' ? 'tt-atrasada' : e.estado === 'pronto' ? 'tt-alerta' : ''}">
@@ -80,7 +81,7 @@ export async function vistaDeudas(el) {
           </div>
         </a>
         ${e.falta && e.estado !== 'pausada' ? `<div class="tt-acciones"><button class="btn chico" data-pagar="${esc(d.id)}">Registrar pago</button></div>` : ''}
-      </div>`).join('') : '<div class="vacio">Anota aquí el arriendo, los servicios, préstamos o lo que debas pagar. Te recuerda unos días antes y te dice cuánto generar.</div>'}</div>`;
+      </div>`).join('') : '<div class="vacio">¿Cambiaste de celular? Tus deudas siguen en el PC: ábrelo en el Panel › Deudas de cada usuario y pásalas a este celular.<br><br>Anota aquí el arriendo, los servicios, préstamos o lo que debas pagar. Te recuerda unos días antes y te dice cuánto generar.</div>'}</div>`;
 
   el.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-pagar]');
@@ -177,7 +178,8 @@ export async function vistaDeudaForm(el, id) {
     if (frecuencia === 'unica' && !vence) return toast('Escoge la fecha límite', 'error');
     const ahora = N.ahora();
     const datos = {
-      ...(previa || { id: N.id(), creado_en: ahora, registrado_por: N.estado.dispositivo?.nombre || '', pagos: [] }),
+      ...(previa || { id: N.id(), creado_en: ahora, registrado_por: N.estado.dispositivo?.nombre || '', pagos: [],
+        dueno_id: N.estado.dispositivo?.id || '', dueno: N.estado.dispositivo?.nombre || '' }),
       nombre: f.nombre.value.trim(), categoria: $('#d-cat .on', el)?.dataset.v || 'Otro', monto, frecuencia,
       dia_pago: frecuencia === 'mensual' ? dia : null, vence: frecuencia === 'unica' ? vence : null,
       aviso_dias: Math.min(30, numero(f.aviso_dias.value)), acreedor: f.acreedor.value.trim(), notas: f.notas.value.trim(),

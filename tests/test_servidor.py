@@ -447,6 +447,38 @@ class PruebasDatos(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_deudas_privadas_y_cambio_de_celular(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            base = Base(tmp / "x.db")
+            ana = base.autenticar(base.emparejar(None, "PC", local=True)["token"])
+            luis = base.autenticar(base.emparejar(None, "Luis", local=True)["token"])
+            deuda = {"nombre": "Arriendo", "monto": 900000, "frecuencia": "mensual", "dia_pago": 5, "pagos": []}
+            base.sincronizar(ana, 0, [{"tabla": "deudas", "id": "D1", "actualizado": 10, "datos": deuda},
+                                      {"tabla": "fotos", "id": "F1", "actualizado": 10, "datos": {"ref_tabla": "deudas", "ref_id": "D1", "tipo": "factura"}},
+                                      {"tabla": "ordenes", "id": "A1", "actualizado": 10, "datos": orden()}])
+            # a Luis le llega la orden, pero no la deuda de Ana ni su foto
+            tablas = sorted(c["tabla"] for c in base.sincronizar(luis, 0, [])["cambios"])
+            self.assertEqual(tablas, ["ordenes"])
+            self.assertEqual([c["id"] for c in base.sincronizar(ana, 0, [])["cambios"] if c["tabla"] == "deudas"], ["D1"])
+            # Luis no puede cambiarla
+            r = base.sincronizar(luis, 0, [{"tabla": "deudas", "id": "D1", "actualizado": 20, "datos": {**deuda, "monto": 1}}])
+            self.assertEqual(len(r["rechazados"]), 1)
+            # Ana cambia de celular: se desconecta el viejo y nada se borra
+            nuevo = base.autenticar(base.emparejar(None, "Ana nuevo", local=True)["token"])
+            base.revocar(ana["id"])
+            grupos = base.deudas_por_usuario()
+            self.assertEqual(grupos[0]["deudas"][0]["nombre"], "Arriendo")
+            self.assertEqual(base.pasar_deudas(ana["id"], nuevo["id"]), 1)
+            cambios = base.sincronizar(nuevo, 0, [])["cambios"]
+            self.assertEqual(sorted(c["id"] for c in cambios if c["tabla"] in ("deudas", "fotos")), ["D1", "F1"])
+            d1 = next(c for c in cambios if c["id"] == "D1")
+            self.assertEqual(d1["datos"]["dueno_id"], nuevo["id"])
+            self.assertEqual(d1["datos"]["monto"], 900000)
+            base.cerrar()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

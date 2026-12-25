@@ -283,8 +283,14 @@ class Base:
         if not borrado:
             validar(tabla, datos)
         por = disp["id"]
-        ex = self.con.execute("SELECT actualizado, por FROM registros WHERE tabla=? AND id=?",
+        ex = self.con.execute("SELECT actualizado, por, datos FROM registros WHERE tabla=? AND id=?",
                               (tabla, rid)).fetchone()
+        if tabla == "deudas":
+            # las deudas son personales: solo su dueño las ve y las cambia (se pasan a otro celular desde el PC)
+            dueno = (json.loads(ex["datos"]).get("dueno_id") or ex["por"]) if ex else disp["id"]
+            if dueno != disp["id"]:
+                raise ErrorDatos("esta deuda es de otro usuario")
+            datos = {**datos, "dueno_id": dueno}
         if ex and (act, por) <= (ex["actualizado"], ex["por"]):
             return "ignorado"  # ya está esta versión o una más nueva
         seq = self.seq_actual() + 1
@@ -321,10 +327,18 @@ class Base:
             ).fetchall()
             mas = len(filas) > LOTE
             filas = filas[:LOTE]
-            salida = [{"tabla": f["tabla"], "id": f["id"], "datos": json.loads(f["datos"]),
-                       "actualizado": f["actualizado"], "por": f["por"], "borrado": bool(f["borrado"]),
-                       "seq": f["seq"]} for f in filas]
-            hasta = salida[-1]["seq"] if salida else max(int(desde or 0), 0)
+            hasta = filas[-1]["seq"] if filas else max(int(desde or 0), 0)
+            duenos = self._duenos_deudas()
+            salida = []
+            for f in filas:
+                datos = json.loads(f["datos"])
+                if f["tabla"] == "deudas" and (datos.get("dueno_id") or f["por"]) != disp["id"]:
+                    continue
+                if f["tabla"] == "fotos" and datos.get("ref_tabla") == "deudas" \
+                        and duenos.get(datos.get("ref_id"), disp["id"]) != disp["id"]:
+                    continue
+                salida.append({"tabla": f["tabla"], "id": f["id"], "datos": datos, "actualizado": f["actualizado"],
+                               "por": f["por"], "borrado": bool(f["borrado"]), "seq": f["seq"]})
             aplicados = resultado["nuevo"] + resultado["actualizado"]
             self.con.execute(
                 "UPDATE dispositivos SET ultimo_sync=?, ultima_ip=?, total_subidos=total_subidos+? WHERE id=?",
@@ -336,6 +350,59 @@ class Base:
                      json.dumps({"nuevos_por_tabla": por_tabla, "rechazados": len(rechazados)})))
         return {"resultado": resultado, "rechazados": rechazados, "cambios": salida,
                 "hasta": hasta, "mas": mas, "hora_servidor": ahora}
+
+    def _duenos_deudas(self) -> dict:
+        return {f["id"]: (json.loads(f["datos"]).get("dueno_id") or f["por"])
+                for f in self.con.execute("SELECT id, datos, por FROM registros WHERE tabla='deudas'")}
+
+    def deudas_por_usuario(self) -> list[dict]:
+        """Para el panel del PC: las deudas de cada dispositivo (también las de celulares desconectados
+        y las que se eliminaron en el celular: en el PC nunca se borran)."""
+        disp = {d["id"]: d for d in self.equipo()}
+        grupos: dict[str, dict] = {}
+        for f in self.con.execute("SELECT id, datos, por, borrado, actualizado FROM registros WHERE tabla='deudas' ORDER BY actualizado DESC"):
+            d = json.loads(f["datos"])
+            dueno = d.get("dueno_id") or f["por"]
+            g = grupos.setdefault(dueno, {"id": dueno, "nombre": disp.get(dueno, {}).get("nombre") or d.get("dueno") or "Desconocido",
+                                          "revocado": disp.get(dueno, {}).get("revocado", True), "deudas": []})
+            pagos = d.get("pagos") or []
+            g["deudas"].append({"id": f["id"], "nombre": d.get("nombre"), "categoria": d.get("categoria"), "monto": d.get("monto"),
+                                "frecuencia": d.get("frecuencia"), "dia_pago": d.get("dia_pago"), "vence": d.get("vence"),
+                                "acreedor": d.get("acreedor"), "activa": d.get("activa", True), "eliminada": bool(f["borrado"]),
+                                "pagos": len(pagos), "pagado": sum(p.get("monto") or 0 for p in pagos if isinstance(p, dict)),
+                                "ultimo_pago": max((p.get("fecha") or 0 for p in pagos if isinstance(p, dict)), default=0)})
+        return sorted(grupos.values(), key=lambda g: (g["revocado"], g["nombre"].lower()))
+
+    def pasar_deudas(self, de: str, a: str) -> int:
+        """Cambio de celular: las deudas (y sus fotos) de `de` pasan a `a`. Devuelve cuántas."""
+        if not self.con.execute("SELECT 1 FROM dispositivos WHERE id=? AND revocado=0", (a,)).fetchone():
+            raise ErrorDatos("el celular de destino no está emparejado")
+        n = 0
+        with self._lock:
+            self.con.execute("BEGIN IMMEDIATE")
+            try:
+                ids = []
+                for f in self.con.execute("SELECT id, datos, por FROM registros WHERE tabla='deudas'").fetchall():
+                    d = json.loads(f["datos"])
+                    if (d.get("dueno_id") or f["por"]) != de:
+                        continue
+                    d["dueno_id"] = a
+                    nombre = self.con.execute("SELECT nombre FROM dispositivos WHERE id=?", (a,)).fetchone()
+                    if nombre:
+                        d["dueno"] = nombre["nombre"]
+                    seq = self.seq_actual() + 1
+                    self.con.execute("UPDATE registros SET datos=?, actualizado=?, seq=? WHERE tabla='deudas' AND id=?",
+                                     (json.dumps(d, ensure_ascii=False, separators=(",", ":")), ahora_ms(), seq, f["id"]))
+                    ids.append(f["id"]); n += 1
+                for f in self.con.execute("SELECT id, datos FROM registros WHERE tabla='fotos'").fetchall():
+                    d = json.loads(f["datos"])
+                    if d.get("ref_tabla") == "deudas" and d.get("ref_id") in ids:
+                        self.con.execute("UPDATE registros SET seq=? WHERE tabla='fotos' AND id=?", (self.seq_actual() + 1, f["id"]))
+                self.con.execute("COMMIT")
+            except Exception:
+                self.con.execute("ROLLBACK")
+                raise
+        return n
 
     def registro(self, tabla: str, rid: str) -> dict | None:
         f = self.con.execute("SELECT * FROM registros WHERE tabla=? AND id=?", (tabla, rid)).fetchone()

@@ -44,6 +44,12 @@
   #actualizar pre { white-space:pre-wrap; font:inherit; margin:6px 0 0; }
   .version { color:var(--sec); font-size:.85rem; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .usuario-deudas { border-top: 1px solid #333; padding: 12px 0; }
+  .usuario-deudas h3 { margin: 0 0 4px; }
+  .usuario-deudas table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 6px 0; }
+  .usuario-deudas th, .usuario-deudas td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
+  .usuario-deudas .tachado td { opacity: .55; text-decoration: line-through; }
+  .usuario-deudas .fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -93,6 +99,11 @@
     <section class="caja">
       <h2>Celulares emparejados</h2>
       <table><thead><tr><th></th><th>Nombre</th><th>Última sincronización</th><th>Registros subidos</th><th>IP</th><th></th></tr></thead><tbody id="disp"></tbody></table>
+    </section>
+    <section class="caja">
+      <h2>Deudas de cada usuario</h2>
+      <p class="sec">Cada técnico ve solo las suyas en su celular, pero todas quedan guardadas aquí, en el PC (también las de celulares desconectados y las que se eliminaron). Si alguien cambia de celular: empareja el nuevo y pásale sus deudas.</p>
+      <div id="deudas-usuarios"><p class="sec">Cargando…</p></div>
     </section>
     <section class="caja">
       <h2>Actividad de sincronización</h2>
@@ -244,6 +255,47 @@ document.getElementById('disp').onclick = async (e) => {
   const b = e.target.closest('[data-rev]');
   if (b && confirm('¿Desconectar este celular? Tendrá que emparejarse de nuevo.')) { await fetch('/api/admin/revocar/' + b.dataset.rev, { method: 'POST' }); cargar(); }
 };
+// ---- deudas por usuario ----
+const pesosA = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
+const escA = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let firmaDeudas = '';
+async function cargarDeudas() {
+  const d = await (await fetch('/api/admin/deudas')).json();
+  const firma = JSON.stringify(d);
+  if (firma === firmaDeudas) return;   // no repintar si no cambió (para no cerrar el menú abierto)
+  firmaDeudas = firma;
+  const caja = document.getElementById('deudas-usuarios');
+  if (!d.usuarios.length) { caja.innerHTML = '<p class="sec">Nadie ha anotado deudas todavía.</p>'; return; }
+  caja.innerHTML = d.usuarios.map((u) => {
+    const activas = u.deudas.filter((x) => !x.eliminada);
+    const mensual = activas.filter((x) => x.frecuencia === 'mensual' && x.activa !== false).reduce((s, x) => s + (x.monto || 0), 0);
+    const otros = d.dispositivos.filter((x) => x.id !== u.id);
+    return `<div class="usuario-deudas">
+      <h3>${escA(u.nombre)} ${u.revocado ? '<span class="alerta">(celular desconectado)</span>' : ''}</h3>
+      <p class="sec">${activas.length} ${activas.length === 1 ? 'deuda' : 'deudas'} · fijo al mes ${pesosA(mensual)}</p>
+      <table><tr><th>Deuda</th><th>Valor</th><th>Cuándo</th><th>Pagos</th></tr>
+      ${u.deudas.map((x) => `<tr class="${x.eliminada ? 'tachado' : ''}"><td>${escA(x.nombre)}${x.acreedor ? ' · ' + escA(x.acreedor) : ''}${x.eliminada ? ' <small>(eliminada en el celular)</small>' : x.activa === false ? ' <small>(pausada)</small>' : ''}</td>
+        <td>${pesosA(x.monto)}</td><td>${x.frecuencia === 'mensual' ? 'cada mes, día ' + escA(x.dia_pago) : x.vence ? new Date(x.vence).toLocaleDateString('es-CO') : '—'}</td>
+        <td>${x.pagos} · ${pesosA(x.pagado)}${x.ultimo_pago ? '<br><small>último ' + new Date(x.ultimo_pago).toLocaleDateString('es-CO') + '</small>' : ''}</td></tr>`).join('')}</table>
+      ${otros.length ? `<div class="fila"><label>Pasar sus deudas a: <select data-de="${escA(u.id)}">${otros.map((o) => `<option value="${escA(o.id)}">${escA(o.nombre)}</option>`).join('')}</select></label>
+        <button class="btn" data-pasar="${escA(u.id)}">Pasar</button></div>` : '<p class="sec">Para pasarlas a un celular nuevo, primero empareja el nuevo.</p>'}
+    </div>`;
+  }).join('');
+}
+document.getElementById('deudas-usuarios').onclick = async (e) => {
+  const b = e.target.closest('[data-pasar]');
+  if (!b) return;
+  const sel = document.querySelector(`select[data-de="${b.dataset.pasar}"]`);
+  const a = sel.value, nombreA = sel.selectedOptions[0].textContent;
+  if (!confirm(`¿Pasar todas sus deudas, pagos y fotos a "${nombreA}"? Le llegan en su próxima sincronización.`)) return;
+  const r = await fetch('/api/admin/pasar-deudas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ de: b.dataset.pasar, a }) });
+  const d = await r.json();
+  alert(r.ok ? `Listo: ${d.pasadas} ${d.pasadas === 1 ? 'deuda pasada' : 'deudas pasadas'} a ${nombreA}.` : (d.error || 'No se pudo'));
+  firmaDeudas = ''; cargarDeudas();
+};
+cargarDeudas().catch(() => {});
+setInterval(() => { if (!actualizando) cargarDeudas().catch(() => {}); }, 8000);
+
 cargar();
 setInterval(() => { if (!actualizando) cargar().catch(() => {}); }, 4000);
 </script>

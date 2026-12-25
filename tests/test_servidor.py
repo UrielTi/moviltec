@@ -325,7 +325,7 @@ class PruebasServidor(unittest.TestCase):
             self.skipTest("openssl no disponible")
         ctx = ssl.create_default_context(cafile=str(self.tmp / "certs" / "moviltec-ca.crt"))
         with urllib.request.urlopen(f"https://127.0.0.1:{self.est.puerto_https}/", context=ctx, timeout=10) as r:
-            self.assertIn(b"Moviltec", r.read())
+            self.assertIn("SC Móvil Tec".encode(), r.read())
 
     def test_no_sirve_archivos_fuera_de_web(self):
         for ruta in ("/../servidor/datos.py", "/%2e%2e/servidor/datos.py", "/datos/moviltec.db"):

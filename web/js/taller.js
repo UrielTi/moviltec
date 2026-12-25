@@ -15,7 +15,7 @@ export const CONDICIONES = [
 ].join('\n');
 
 export const TALLER_DEFECTO = {
-  id: 'taller', nombre: 'Moviltec', telefono: '', whatsapp: '', direccion: '', correo: '', horario: '',
+  id: 'taller', nombre: 'SC Móvil Tec', telefono: '', whatsapp: '', direccion: '', correo: '', horario: '',
   garantia_dias: 30, garantia_condiciones: GARANTIA, condiciones_ingreso: CONDICIONES,
   dias_abandono: 30, dias_recordatorio: 3, prefijo: '',
 };

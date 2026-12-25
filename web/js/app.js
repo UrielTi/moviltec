@@ -153,6 +153,65 @@ async function hojaEstado() {
   const t = setInterval(() => { if (!h.isConnected) { clearInterval(t); quitar?.(); } }, 1000);
 }
 
+// ---------- temas ----------
+const TEMAS = [
+  { id: 'taller', nombre: 'Taller', desc: 'Negro y naranja', c: ['#0b0b0c', '#141416', '#ff7a00'] },
+  { id: 'medianoche', nombre: 'Medianoche', desc: 'Azul profundo', c: ['#0b1220', '#111a2e', '#4f8cff'] },
+  { id: 'grafito', nombre: 'Grafito', desc: 'Gris con violeta', c: ['#141416', '#1c1c20', '#a78bfa'] },
+  { id: 'claro', nombre: 'Claro', desc: 'Para el sol de la calle', c: ['#f4f4f2', '#ffffff', '#f06d00'] },
+  { id: 'arena', nombre: 'Arena', desc: 'Cálido, tonos tierra', c: ['#f7f1e8', '#fffaf3', '#d0632f'] },
+  { id: 'menta', nombre: 'Menta', desc: 'Fresco y verde', c: ['#f1f7f4', '#ffffff', '#0f9d6b'] },
+];
+export function aplicarTema(id, suave = true) {
+  const t = TEMAS.find((x) => x.id === id) || TEMAS[0];
+  const raiz = document.documentElement;
+  if (suave) raiz.classList.add('cambiando-tema');
+  raiz.dataset.tema = t.id;
+  localStorage.setItem('mt_tema', t.id);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.c[0]);
+  clearTimeout(aplicarTema.t);
+  aplicarTema.t = setTimeout(() => raiz.classList.remove('cambiando-tema'), 450);
+}
+const selectorTemas = () => {
+  const actual = document.documentElement.dataset.tema || 'taller';
+  return `<div class="temas">${TEMAS.map((t) => `<button type="button" class="tema-op ${t.id === actual ? 'on' : ''}" data-tema="${t.id}">
+    <span class="tema-muestra" style="background:${t.c[0]}"><i style="background:${t.c[1]}"></i><i style="background:${t.c[2]}"></i><b style="background:${t.c[2]}"></b></span>
+    <span><b>${t.nombre}</b><small>${t.desc}</small></span></button>`).join('')}</div>`;
+};
+
+/** Las cifras de los recuadros suben contando hasta su valor (solo cuando cambian). */
+const CIFRAS = new Map();
+const quieto = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function animarCifras(raiz = document) {
+  $$('.stat', raiz).forEach((el, i) => {
+    const nodo = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    const m = nodo?.textContent.trim().match(/^([−-]?\$?)([\d.]+)$/);
+    const clave = location.hash + ':' + i;
+    if (!m) return;
+    const fin = Number(m[2].replace(/\./g, '')), signo = m[1], desde = CIFRAS.get(clave) ?? 0;
+    CIFRAS.set(clave, fin);
+    if (desde === fin || quieto() || !Number.isFinite(fin) || fin > 1e10) return;
+    const t0 = performance.now(), dur = 650, fmt = (n) => signo + Math.round(n).toLocaleString('es-CO');
+    const paso = (t) => { if (!nodo.isConnected) return; const k = Math.min(1, (t - t0) / dur); nodo.textContent = fmt(desde + (fin - desde) * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(paso); };
+    requestAnimationFrame(paso);
+  });
+}
+// cuando una pantalla pinta recuadros de cifras, que cuenten
+new MutationObserver(() => { clearTimeout(animarCifras.t); animarCifras.t = setTimeout(() => animarCifras(), 30); })
+  .observe(document.body, { childList: true, subtree: true });
+
+/** Onda al tocar: la sensación de que "sí respondió". */
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('.btn, .chip, .nav a, .fab, .tema-op');
+  if (!b || b.disabled || quieto()) return;
+  const r = b.getBoundingClientRect(), d = Math.max(r.width, r.height);
+  const o = document.createElement('span');
+  o.className = 'onda';
+  o.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;
+  b.appendChild(o);
+  setTimeout(() => o.remove(), 600);
+}, { passive: true });
+
 function marcarNav(ruta) {
   $$('.nav a').forEach((a) => a.classList.toggle('activo', a.dataset.r === '/' ? ruta === '/' : ruta.startsWith(a.dataset.r)));
 }
@@ -170,7 +229,9 @@ async function router() {
   window.scrollTo(0, 0);
   $$('.hoja-fondo').forEach((h) => h.remove()); // una hoja abierta no sigue en la pantalla nueva
   const limpia = vista().cloneNode(false); // quita los eventos de la vista anterior
+  limpia.classList.add('entra');            // la pantalla nueva entra suave (una vez)
   vista().replaceWith(limpia);
+  clearTimeout(router.t); router.t = setTimeout(() => limpia.classList.remove('entra'), 900);
   if (!N.estado.dispositivo) { marcarNav('/x'); return vistaEmparejar(); }
   document.body.classList.remove('sin-nav');
   // el botón flotante de ingreso se esconde en formularios y donde ya hay botones abajo
@@ -268,7 +329,7 @@ const tieneContactoCliente = (o) => !!(o.cliente?.whatsapp || o.cliente?.correo 
 
 async function vistaInicio() {
   const cfg = await N.config();
-  titulo(cfg.nombre || 'Moviltec');
+  titulo(!cfg.nombre || cfg.nombre === 'Moviltec' ? 'SC Móvil Tec' : cfg.nombre);
   const ahora = N.ahora();
   const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
   const repuestos = await N.lista('repuestos');
@@ -472,6 +533,11 @@ async function vistaAjustes() {
   for (const t of ['ordenes', 'ventas', 'eventos', 'fotos', 'repuestos', 'catalogo']) for (const r of await db.todos(t)) if (r._rechazo) rechazados.push(r);
   const campo = (k, t, tipo = 'text', extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" type="${tipo}" value="${esc(cfg[k] ?? '')}" ${extra}></label>`;
   vista().innerHTML = `
+    <div class="tarjeta-plana pila">
+      <h2>🎨 Apariencia</h2>
+      <p class="sec chico">Elige los colores de la app en este celular. Se ve al instante. Los colores de las señales (naranja = pendiente, rojo = atrasado, verde = listo) significan lo mismo en todos.</p>
+      ${selectorTemas()}
+    </div>
     <form id="f-taller" class="tarjeta-plana pila">
       <h2>Datos del taller</h2>
       <p class="sec chico">Salen en todos los mensajes a los clientes.</p>
@@ -507,8 +573,16 @@ async function vistaAjustes() {
       <button class="btn" id="b-sync">Sincronizar ahora</button>
       <button class="btn sec" id="b-olvidar">Desemparejar este celular</button>
     </div>
-    <p class="sec chico centro">Moviltec · Los datos se guardan en este celular y en el PC del taller.</p>`;
+    <div class="acerca"><img src="/iconos/logo.png" alt="" width="56" height="56"><div><b>SC Móvil Tec · Taller</b><small class="sec"><span id="v-app"></span>Los datos se guardan en este celular y en el PC del taller.</small></div></div>`;
 
+  N.versionApp().then((v) => { if (v && $('#v-app')) $('#v-app').textContent = 'Versión ' + v + ' · '; });
+  $('.temas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-tema]');
+    if (!b) return;
+    aplicarTema(b.dataset.tema);
+    $$('.tema-op').forEach((x) => x.classList.toggle('on', x === b));
+    toast('Tema: ' + b.querySelector('b').textContent, 'ok');
+  });
   $('#f-taller').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
@@ -616,7 +690,7 @@ async function cambiarPIN() {
 // ---------- emparejar ----------
 function vistaEmparejar() {
   document.body.classList.add('sin-nav');
-  titulo('Moviltec');
+  titulo('SC Móvil Tec');
   const params = new URLSearchParams(location.search);
   const codigo = params.get('emparejar') || '';
   const esPC = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
@@ -653,7 +727,7 @@ function vistaEmparejar() {
 }
 
 export function logoSVG() {
-  return '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="16" y="6" width="32" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M24 40l6-14 4 9 3-5 4 10" fill="none" stroke="#ff7a00" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="50" r="2.5" fill="currentColor"/></svg>';
+  return '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="16" y="6" width="32" height="52" rx="8" fill="none" stroke="currentColor" stroke-width="4"/><path d="M24 40l6-14 4 9 3-5 4 10" fill="none" stroke="var(--naranja)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="50" r="2.5" fill="currentColor"/></svg>';
 }
 
 // ---------- arranque ----------

@@ -3,59 +3,74 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moviltec · Panel del PC</title>
-<link rel="icon" href="/iconos/icono.svg" type="image/svg+xml">
+<title>SC Móvil Tec · Panel del PC</title>
+<link rel="icon" href="/iconos/favicon.png" type="image/png">
+<script>document.documentElement.dataset.tema = localStorage.getItem('mt_tema') || 'taller';</script>
+<link rel="stylesheet" href="/temas.css">
 <style>
-  :root { --bg:#0b0b0c; --sup:#141416; --borde:#2a2a2e; --texto:#f5f5f4; --sec:#a1a1aa; --naranja:#ff7a00; --naranja2:#ff9a3d; --verde:#3ddc84; color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--texto); font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  header { display:flex; align-items:center; gap:12px; padding:16px 28px; border-bottom:1px solid var(--borde); }
+  header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:12px; padding:14px 28px; border-bottom:1px solid var(--borde); background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(12px); }
   header h1 { font-size:1.25rem; margin:0; flex:1; }
-  header img { width:36px; height:36px; }
+  header img { width:44px; height:44px; border-radius:50%; box-shadow:0 6px 18px -6px color-mix(in srgb, var(--naranja) 70%, transparent); transition:transform .45s var(--resorte); }
+  header img:hover { transform:rotate(-10deg) scale(1.06); }
+  header h1 small { display:block; font-size:.8rem; font-weight:500; color:var(--sec); }
+  #tema-pc { background:var(--sup); color:var(--texto); border:1px solid var(--borde); border-radius:10px; padding:9px 10px; font:inherit; }
   main { display:grid; grid-template-columns: minmax(320px, 420px) 1fr; gap:20px; padding:20px 28px; max-width:1300px; }
-  .caja { background:var(--sup); border:1px solid var(--borde); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:10px; }
+  .caja { background:var(--sup); border:1px solid var(--borde); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:10px; box-shadow:0 1px 2px var(--sombra); animation:sube .45s var(--curva) both; transition:border-color .25s, box-shadow .25s; }
+  .caja:hover { border-color:color-mix(in srgb, var(--naranja) 30%, var(--borde)); box-shadow:0 12px 28px -18px var(--sombra); }
+  .col > .caja:nth-child(2) { animation-delay:.05s; } .col > .caja:nth-child(3) { animation-delay:.1s; } .col > .caja:nth-child(n+4) { animation-delay:.15s; }
+  @keyframes sube { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+  h2 { display:flex; align-items:center; gap:8px; }
   h2 { font-size:1.05rem; margin:0; }
   .sec { color:var(--sec); } .chico { font-size:.85rem; }
   .qr { background:#fff; border-radius:12px; padding:10px; align-self:center; line-height:0; }
   .qr svg { width:260px; height:260px; }
   .qr.mini svg { width:150px; height:150px; }
   .codigo { font:800 2.4rem ui-monospace,Consolas,monospace; letter-spacing:.25em; text-align:center; color:var(--naranja); }
-  .url { font-family:ui-monospace,Consolas,monospace; font-size:.85rem; word-break:break-all; background:#0f0f11; padding:8px 10px; border-radius:8px; }
-  button, .btn { background:var(--naranja); color:#111; border:0; border-radius:12px; padding:12px 16px; font:inherit; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; }
-  .btn.sec, button.sec { background:#1c1c1f; color:var(--texto); border:1px solid var(--borde); font-weight:600; }
+  .url { font-family:ui-monospace,Consolas,monospace; font-size:.85rem; word-break:break-all; background:var(--sup2); padding:8px 10px; border-radius:8px; }
+  button, .btn { background:var(--naranja); color:var(--en-acento); border:0; border-radius:12px; padding:12px 16px; font:inherit; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; transition:transform .12s, filter .15s, box-shadow .2s; box-shadow:0 4px 14px -6px color-mix(in srgb, var(--naranja) 75%, transparent); }
+  button:hover, .btn:hover { filter:brightness(1.07); } button:active, .btn:active { transform:scale(.97); }
+  .btn.sec, button.sec { box-shadow:none; background:var(--sup2); color:var(--texto); border:1px solid var(--borde); font-weight:600; }
   table { width:100%; border-collapse:collapse; }
   td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--borde); font-size:.92rem; }
   th { color:var(--sec); font-weight:600; }
-  .letra { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:8px; background:var(--naranja); color:#111; font-weight:800; }
-  .ok { color:var(--verde); } .aviso { color:var(--naranja2); }
+  .letra { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:8px; background:var(--naranja); color:var(--en-acento); font-weight:800; }
+  .ok { color:var(--verde); } .aviso { color:var(--aviso); }
+  td, th { transition: background .2s; } tr:hover td { background: color-mix(in srgb, var(--naranja) 5%, transparent); }
+  select, input { font:inherit; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
   .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
-  .stat { background:#0f0f11; border:1px solid var(--borde); border-radius:12px; padding:12px; font-size:1.6rem; font-weight:800; }
+  .stat { background:var(--sup2); border:1px solid var(--borde); border-radius:12px; padding:12px; font-size:1.6rem; font-weight:800; }
   .stat small { display:block; font-size:.75rem; color:var(--sec); font-weight:500; }
   .flash { animation: flash 2.5s ease-out; }
-  @keyframes flash { from { background:#3a1f05; } to { background:transparent; } }
+  @keyframes flash { from { background:var(--naranja-osc); } to { background:transparent; } }
   .pasos { margin:0; padding-left:20px; color:var(--sec); }
   .pasos li { margin:4px 0; }
-  .alerta { background:#3a1414; color:#ffb4b4; border-radius:10px; padding:10px; }
+  .alerta { background:color-mix(in srgb, var(--rojo) 14%, var(--sup)); color:var(--rojo); border-radius:10px; padding:10px; }
   .col { display:flex; flex-direction:column; gap:20px; }
-  #actualizar { display:flex; align-items:center; gap:14px; margin:16px 28px 0; padding:14px 18px; border-radius:14px; border:1px solid var(--naranja); background:#1f1306; max-width:1244px; }
+  #actualizar { display:flex; align-items:center; gap:14px; margin:16px 28px 0; padding:14px 18px; border-radius:14px; border:1px solid var(--naranja); background:var(--naranja-osc); max-width:1244px; }
   #actualizar[hidden] { display:none; }
   #actualizar .txt { flex:1; }
   #actualizar details { color:var(--sec); font-size:.85rem; margin-top:4px; }
   #actualizar pre { white-space:pre-wrap; font:inherit; margin:6px 0 0; }
   .version { color:var(--sec); font-size:.85rem; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  .usuario-deudas { border-top: 1px solid #333; padding: 12px 0; }
+  .usuario-deudas { border-top: 1px solid var(--borde); padding: 12px 0; }
   .usuario-deudas h3 { margin: 0 0 4px; }
   .usuario-deudas table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 6px 0; }
-  .usuario-deudas th, .usuario-deudas td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #2a2a2a; vertical-align: top; }
+  .usuario-deudas th, .usuario-deudas td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--borde); vertical-align: top; }
   .usuario-deudas .tachado td { opacity: .55; text-decoration: line-through; }
   .usuario-deudas .fila { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 </style>
 </head>
 <body>
 <header>
-  <img src="/iconos/icono.svg" alt="">
-  <h1>Moviltec · Panel del PC <span class="version" id="version"></span></h1>
+  <img src="/iconos/logo.png" alt="">
+  <h1>SC Móvil Tec · Panel del PC <span class="version" id="version"></span><small>Taller · base de datos de todos los celulares</small></h1>
+  <label class="sec chico">Tema <select id="tema-pc">
+    <option value="taller">Taller (negro y naranja)</option><option value="medianoche">Medianoche</option><option value="grafito">Grafito</option>
+    <option value="claro">Claro</option><option value="arena">Arena</option><option value="menta">Menta</option></select></label>
   <a class="btn" href="/" target="_blank">Abrir la app en este PC</a>
 </header>
 <div id="actualizar" hidden>
@@ -296,6 +311,13 @@ document.getElementById('deudas-usuarios').onclick = async (e) => {
 cargarDeudas().catch(() => {});
 setInterval(() => { if (!actualizando) cargarDeudas().catch(() => {}); }, 8000);
 
+// tema: el mismo que la app en este PC
+const selTema = document.getElementById('tema-pc');
+selTema.value = document.documentElement.dataset.tema;
+selTema.onchange = () => {
+  const r = document.documentElement; r.classList.add('cambiando-tema'); r.dataset.tema = selTema.value;
+  localStorage.setItem('mt_tema', selTema.value); setTimeout(() => r.classList.remove('cambiando-tema'), 450);
+};
 cargar();
 setInterval(() => { if (!actualizando) cargar().catch(() => {}); }, 4000);
 </script>

@@ -1,0 +1,23 @@
+/* SC Móvil Tec · Taller — temas (los usan la app y el Panel del PC) */
+:root, :root[data-tema="taller"] {
+  --bg: #0b0b0c; --sup: #141416; --sup2: #1c1c1f; --borde: #2a2a2e;
+  --texto: #f5f5f4; --sec: #a1a1aa; --naranja: #ff7a00; --naranja2: #ff9a3d; --en-acento: #111;
+  --rojo: #ff5a5a; --verde: #3ddc84; --azul: #8ec5ff; --amarillo: #ffd36b; --violeta: #d79bff; --aviso: #ffa94d;
+  --sombra: rgba(0, 0, 0, .5); --logo-b: #ffb84d;
+  color-scheme: dark;
+}
+:root[data-tema="medianoche"] { --bg: #0b1220; --sup: #111a2e; --sup2: #17223a; --borde: #24314f; --texto: #e8eeff; --sec: #9aaacb;
+  --naranja: #4f8cff; --naranja2: #8fb6ff; --en-acento: #fff; --logo-b: #22d3ee; color-scheme: dark; }
+:root[data-tema="grafito"] { --bg: #141416; --sup: #1c1c20; --sup2: #24242a; --borde: #33333a; --texto: #efeff4; --sec: #a5a5b2;
+  --naranja: #a78bfa; --naranja2: #c4b5fd; --en-acento: #160d2b; --logo-b: #f472b6; color-scheme: dark; }
+:root[data-tema="claro"], :root[data-tema="arena"], :root[data-tema="menta"] {
+  --rojo: #d92d2d; --verde: #148043; --azul: #1d5fd1; --amarillo: #946200; --violeta: #8b2fc9; --aviso: #c2410c;
+  --sombra: rgba(40, 30, 20, .16); color-scheme: light; }
+:root[data-tema="claro"] { --bg: #f4f4f2; --sup: #ffffff; --sup2: #f0f0ee; --borde: #dcdcd8; --texto: #17171a; --sec: #5c5c66;
+  --naranja: #f06d00; --naranja2: #b94f00; --en-acento: #fff; --logo-b: #f59e0b; }
+:root[data-tema="arena"] { --bg: #f7f1e8; --sup: #fffaf3; --sup2: #f3e9db; --borde: #e5d8c4; --texto: #2a2118; --sec: #6f5f4d;
+  --naranja: #d0632f; --naranja2: #a5461a; --en-acento: #fff; --logo-b: #e0a43a; }
+:root[data-tema="menta"] { --bg: #f1f7f4; --sup: #ffffff; --sup2: #e8f3ed; --borde: #d3e5da; --texto: #13261c; --sec: #536a5d;
+  --naranja: #0f9d6b; --naranja2: #0a7450; --en-acento: #fff; --logo-b: #0ea5e9; }
+:root { --naranja-osc: color-mix(in srgb, var(--naranja) 18%, var(--sup)); --curva: cubic-bezier(.2, .8, .2, 1); --resorte: cubic-bezier(.34, 1.56, .64, 1); }
+:root.cambiando-tema *, :root.cambiando-tema *::before { transition: background-color .4s ease, border-color .4s ease, color .3s ease, fill .4s ease !important; }

@@ -466,3 +466,33 @@ h2 small.sec { font-size: .75rem; font-weight: 500; }
 .aviso-est.ok { background: #0d2a1a; color: var(--verde); }
 .chip .chip-x { margin-left: 8px; padding: 0 2px; opacity: .7; font-weight: 700; }
 .chip .chip-x:hover { opacity: 1; }
+/* inicio: tarjeta de taller */
+.tt { background: var(--sup); border: 1px solid var(--borde); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; }
+.tt.tt-atrasada { border-color: var(--rojo); }
+.tt.tt-alerta { border-color: var(--naranja); box-shadow: 0 0 0 1px var(--naranja), 0 0 18px #ff7a0033; }
+.tt-cuerpo { position: relative; display: flex; gap: 12px; padding: 12px; color: var(--texto); text-decoration: none; }
+.tt-cuerpo:active { background: var(--sup2); }
+.tt-foto { flex: 0 0 76px; height: 96px; border-radius: 12px; background: var(--sup2); display: grid; place-items: center; overflow: hidden; color: var(--sec); }
+.tt-foto img { width: 100%; height: 100%; object-fit: cover; }
+.tt-foto svg { width: 32px; height: 32px; }
+.tt-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.tt-equipo { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
+.tt-falla { color: var(--texto); opacity: .9; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tt-cliente { font-size: .85rem; color: var(--sec); }
+.tt-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .9rem; }
+.tt-fila .estado { font-size: .75rem; }
+.tt-plata { font-weight: 700; }
+.tt-acciones { display: flex; gap: 8px; padding: 0 12px 12px; }
+.tt-acciones:empty { display: none; }
+.tt-acciones .btn { flex: 1; }
+.pill-rep { font-size: .8rem; padding: 3px 10px; border-radius: 999px; }
+.pill-rep.ok { background: #0d2a1a; color: var(--verde); }
+.pill-rep.falta { background: #3a2408; color: #ffb84d; }
+.verde { color: var(--verde); }
+.naranja { color: var(--naranja); }
+.chip.brilla, .stat.brilla { animation: brillar 1.6s ease-in-out infinite; }
+.chip.brilla { border-color: var(--naranja); color: var(--naranja); }
+.chip.brilla.on { color: #111; }
+@keyframes brillar { 50% { box-shadow: 0 0 14px #ff7a0088; } }
+.chips.chico { align-items: center; }
+button.stat, button.banda-dia { font: inherit; text-align: left; cursor: pointer; width: 100%; }

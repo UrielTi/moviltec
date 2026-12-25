@@ -781,8 +781,9 @@ function pedirDemora(anterior) {
   });
 }
 
-async function ponerEstado(o, estado, el) {
-  if (estado === 'entregado') return entregar(o, () => vistaOrden(el, o.id));
+export async function ponerEstado(o, estado, el, alTerminar = null) {
+  const volver = alTerminar || (() => vistaOrden(el, o.id));
+  if (estado === 'entregado') return entregar(o, volver);
   const actual = await db.obtener('ordenes', o.id);
   if (actual.estado === estado && estado !== 'demorado' && estado !== 'esperando_repuesto') return toast('El equipo ya está en ese estado');
   const cambios = { estado };
@@ -802,7 +803,7 @@ async function ponerEstado(o, estado, el) {
   if (estado === 'no_reparable') cambios.entregado_en = N.ahora();
   await N.guardar('ordenes', { ...actual, ...cambios });
   await N.guardar('eventos', { orden_id: o.id, tipo: 'estado', estado, texto, fecha: N.ahora(), autor: N.estado.dispositivo.nombre });
-  await vistaOrden(el, o.id);
+  await volver();
   await ofrecerAviso(o.id, estado);
 }
 

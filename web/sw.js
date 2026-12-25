@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el celular para abrirla aunque el PC esté apagado o lejos.
 // Los datos no pasan por aquí (van en IndexedDB); la API nunca se guarda en caché.
-const VERSION = 'moviltec-v1.6.9';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
+const VERSION = 'moviltec-v1.7.0';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
 const ARCHIVOS = [
   '/', '/index.html', '/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/nucleo.js', '/js/db.js', '/js/sync-core.js', '/js/mensajes.js', '/js/cripto.js',
@@ -32,5 +32,16 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => null);
     if (guardada) { e.waitUntil(red); return guardada; }
     return (await red) || new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }));
+});
+
+// tocar el aviso de "queda 1 hora" abre la orden
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = './' + (e.notification.data?.url || '');
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ls) => {
+    const c = ls[0];
+    if (c) { c.navigate?.(url); return c.focus(); }
+    return self.clients.openWindow(url);
   }));
 });

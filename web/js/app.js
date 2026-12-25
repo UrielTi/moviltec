@@ -5,7 +5,8 @@ import * as C from './cripto.js';
 import { $, $$, esc, toast, hoja, confirmar, tiempoRelativo, icono, numero } from './ui.js';
 import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha, esListo } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
-import { vistaIngreso, vistaOrden, abrirMensajeria, entregar } from './ordenes.js';
+import { vistaIngreso, vistaOrden, abrirMensajeria, entregar, ponerEstado } from './ordenes.js';
+import { margenOrden } from './metricas.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
@@ -193,73 +194,147 @@ async function router() {
 }
 
 // ---------- inicio ----------
-let filtro = 'activos', busqueda = '';
+let filtro = 'arreglar', busqueda = '';
 const hist = { desde: '', hasta: '', tecnico: '' };   // filtros del historial (entregados / todos)
+// ---------- inicio: primero lo que hay que arreglar ----------
+const POR_ARREGLAR = ['recibido', 'diagnostico', 'esperando_repuesto', 'en_reparacion', 'demorado'];
+const SIGUIENTE = { recibido: ['diagnostico', 'Pasar a revisión'], diagnostico: ['en_reparacion', 'Empezar a arreglar'], esperando_repuesto: ['en_reparacion', 'Llegó: arreglar'], demorado: ['en_reparacion', 'Seguir arreglando'], en_reparacion: ['listo', 'Marcar listo'] };
+let orden = localStorage.getItem('mt_orden') || 'entrega';
+const HORAS_LISTO_ALERTA = 24;
+
+function duracion(ms) {
+  const m = Math.round(Math.abs(ms) / 60000);
+  if (m < 60) return `${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} ${h === 1 ? 'hora' : 'horas'}`;
+  const d = Math.round(h / 24);
+  return `${d} ${d === 1 ? 'día' : 'días'}`;
+}
+function tiempoRestante(o, ahora) {
+  if (!o.fecha_estimada) return { clase: 'sec', texto: 'Sin hora de entrega' };
+  const r = o.fecha_estimada - ahora;
+  if (r < 0) return { clase: 'rojo', texto: `Atrasado ${duracion(r)}` };
+  return { clase: r <= 3600000 ? 'naranja' : 'verde', texto: `Faltan ${duracion(r)}` };
+}
+
+function tarjetaTaller(o, { ahora, reps, conFoto }) {
+  const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo sin datos';
+  const listo = esListo(o.estado);
+  const t = tiempoRestante(o, ahora);
+  const horasListo = listo && o.listo_en ? (ahora - o.listo_en) / 3600000 : 0;
+  const mg = margenOrden(o, reps);
+  const conGanancia = Number(o.monto) > 0 && (reps.length || (o.invertido != null && o.invertido !== ''));
+  const repuesto = o.estado === 'esperando_repuesto' ? `<span class="pill-rep falta">Hay que conseguir el repuesto${o.motivo_demora ? ': ' + esc(o.motivo_demora) : ''}</span>`
+    : reps.length ? `<span class="pill-rep ok">✓ Repuesto ${esc(pesos(mg.repuestos))}</span>` : '';
+  const sig = SIGUIENTE[o.estado];
+  return `<div class="tt ${listo && horasListo >= HORAS_LISTO_ALERTA ? 'tt-alerta' : ''} ${t.clase === 'rojo' && !listo ? 'tt-atrasada' : ''}">
+    <a class="tt-cuerpo" href="#/orden/${esc(o.id)}">
+      <div class="tt-foto" ${conFoto ? `data-foto="${esc(conFoto)}"` : ''}>${conFoto ? '<span class="cargando"></span>' : icono('ventas')}</div>
+      <div class="tt-info">
+        <div class="tt-equipo">${esc(eq)}</div>
+        <div class="tt-falla">${esc(o.falla || 'Sin falla anotada')}</div>
+        <div class="tt-cliente">${esc(o.cliente?.nombre || '')}${o.recibido_por ? ` · <span class="sec">ingresó ${esc(o.recibido_por)}</span>` : ''}</div>
+        <div class="tt-fila">
+          <span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span>
+          ${listo ? `<span class="${horasListo >= HORAS_LISTO_ALERTA ? 'rojo' : 'verde'}">Listo hace ${esc(duracion(ahora - (o.listo_en || ahora)))}</span>` : `<span class="${t.clase}">${icono('reloj', 'mini')} ${esc(t.texto)}</span>`}
+        </div>
+        ${repuesto ? `<div class="tt-fila">${repuesto}</div>` : ''}
+        <div class="tt-fila tt-plata">${o.monto ? `<span>Cobro ${esc(pesos(o.monto))}</span>` : '<span class="sec">Valor por definir</span>'}${conGanancia ? `<span class="${mg.ganancia < 0 ? 'rojo' : 'verde'}">Ganancia ${esc(pesos(mg.ganancia))}</span>` : ''}</div>
+      </div>
+      ${o._sucio ? '<span class="punto-pend" title="Por subir al PC"></span>' : ''}
+    </a>
+    <div class="tt-acciones">
+      ${listo ? `${tieneContactoCliente(o) ? `<button class="btn sec chico" data-recordar="${esc(o.id)}">${icono('wa')} Recordarle</button>` : ''}<button class="btn chico" data-entregar="${esc(o.id)}">Entregar y cobrar</button>`
+        : sig ? `<button class="btn chico" data-avanzar="${esc(o.id)}" data-e="${sig[0]}">${esc(sig[1])}</button>` : ''}
+    </div>
+  </div>`;
+}
+const tieneContactoCliente = (o) => !!(o.cliente?.whatsapp || o.cliente?.correo || o.cliente?.otro_contacto);
+
 async function vistaInicio() {
-  titulo(((await N.config()).nombre) || 'Moviltec');
-  const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
   const cfg = await N.config();
-  const av = avisos(ordenes, N.ahora(), cfg.dias_recordatorio);
-  const enTaller = ordenes.filter((o) => ESTADOS_ABIERTOS.includes(o.estado) || esListo(o.estado)).length;
-  const listos = ordenes.filter((o) => esListo(o.estado)).length;
-  const pagar = recordarPagos(await N.lista('repuestos'), N.ahora());
+  titulo(cfg.nombre || 'Moviltec');
+  const ahora = N.ahora();
+  const ordenes = (await N.lista('ordenes')).sort((a, b) => b.recibido_en - a.recibido_en);
+  const repuestos = await N.lista('repuestos');
+  const fotos = await N.lista('fotos');
+  const repsDe = new Map(), fotoDe = new Map();
+  for (const r of repuestos) if (r.orden_id) (repsDe.get(r.orden_id) || repsDe.set(r.orden_id, []).get(r.orden_id)).push(r);
+  for (const f of fotos.sort((a, b) => a.fecha - b.fecha)) if (f.ref_tabla === 'ordenes' && f.tipo !== 'firma' && !fotoDe.has(f.ref_id)) fotoDe.set(f.ref_id, f.id);
+  const porArreglar = ordenes.filter((o) => POR_ARREGLAR.includes(o.estado));
+  const listos = ordenes.filter((o) => esListo(o.estado));
+  const atrasados = porArreglar.filter((o) => o.fecha_estimada && o.fecha_estimada < ahora);
+  const listosViejos = listos.filter((o) => o.listo_en && ahora - o.listo_en >= HORAS_LISTO_ALERTA * 3600000);
+  // ganancia solo de los arreglos con costo conocido (repuesto registrado o invertido anotado)
+  const conCosto = [...porArreglar, ...listos].filter((o) => Number(o.monto) > 0 && ((repsDe.get(o.id) || []).length || (o.invertido != null && o.invertido !== '')));
+  const ganEnCurso = conCosto.reduce((s, o) => s + margenOrden(o, repsDe.get(o.id) || []).ganancia, 0);
+  const pagar = recordarPagos(repuestos, ahora);
+  if (!['arreglar', 'listos', 'entregados', 'todos'].includes(filtro)) filtro = 'arreglar';
   vista().innerHTML = `
-    ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < N.ahora()) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
+    ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < ahora) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
+    ${'Notification' in window && Notification.permission === 'default' ? `<button class="banda-dia" id="b-notis">${icono('reloj')} <span><b>Activar avisos</b><small>Te avisa cuando a un arreglo le quede 1 hora</small></span><span class="flecha">›</span></button>` : ''}
     <div class="stats">
-      <a href="#/" data-f="activos" class="stat">${enTaller}<small>En taller</small></a>
-      <a href="#/avisos" class="stat ${av.atrasadas.length ? 'alerta' : ''}">${av.atrasadas.length}<small>Atrasados</small></a>
-      <a href="#/" data-f="listos" class="stat">${listos}<small>Listos</small></a>
+      <button class="stat" data-f="arreglar">${porArreglar.length}<small>Por arreglar</small></button>
+      <button class="stat ${atrasados.length ? 'alerta' : ''}" data-f="arreglar">${atrasados.length}<small>Atrasados</small></button>
+      <button class="stat ${listosViejos.length ? 'alerta brilla' : ''}" data-f="listos">${listos.length}<small>${listosViejos.length ? `${listosViejos.length} sin recoger` : 'Listos'}</small></button>
     </div>
-    <a class="banda-dia" href="#/metricas/dia">${icono('reloj')} <span><b>Cierre de hoy</b><small>Lo que se hizo hoy, quién lo hizo, la plata y lo pendiente</small></span><span class="flecha">›</span></a>
-    <label class="buscar">${icono('buscar')}<input id="q" type="search" placeholder="Buscar cliente, orden, IMEI, modelo" value="${esc(busqueda)}"></label>
+    ${ganEnCurso ? `<p class="sec chico centro">Ganancia de ${conCosto.length} ${conCosto.length === 1 ? 'arreglo' : 'arreglos'} con repuesto: <b class="verde">${esc(pesos(ganEnCurso))}</b></p>` : ''}
+    <label class="buscar">${icono('buscar')}<input id="q" type="search" placeholder="Buscar cliente, modelo, IMEI" value="${esc(busqueda)}"></label>
     <div class="chips" id="filtros">
-      ${[['activos', 'En taller'], ['listos', 'Listos'], ['entregados', 'Entregados'], ['todos', 'Todos']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
+      ${[['arreglar', `Por arreglar (${porArreglar.length})`], ['listos', `Listos (${listos.length})`], ['entregados', 'Entregados'], ['todos', 'Todos']].map(([k, t]) => `<button class="chip ${filtro === k ? 'on' : ''} ${k === 'listos' && listosViejos.length ? 'brilla' : ''}" data-f="${k}">${t}</button>`).join('')}
     </div>
+    <div class="chips chico" id="orden" ${filtro === 'arreglar' ? '' : 'hidden'}><span class="sec chico">Ordenar:</span>
+      <button class="chip ${orden === 'entrega' ? 'on' : ''}" data-o="entrega">Por entrega (urgente primero)</button><button class="chip ${orden === 'llegada' ? 'on' : ''}" data-o="llegada">Por llegada</button></div>
     <div id="hist" class="historial-filtros" hidden>
       <div class="dos"><label class="lbl">Desde<input class="campo" type="date" id="h-desde" value="${esc(hist.desde)}"></label>
       <label class="lbl">Hasta<input class="campo" type="date" id="h-hasta" value="${esc(hist.hasta)}"></label></div>
-      <div class="dos"><label class="lbl">Técnico<select class="campo" id="h-tec"><option value="">Todos</option>${(await tecnicosConocidos()).concat('Sin técnico').map((n) => `<option ${n === hist.tecnico ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-      <div class="lbl atajos"><span>Atajos</span><div class="chips"><button class="chip" data-h="hoy">Hoy</button><button class="chip" data-h="ayer">Ayer</button><button class="chip" data-h="7">7 días</button><button class="chip" data-h="mes">Este mes</button><button class="chip" data-h="">Quitar</button></div></div></div>
+      <div class="lbl atajos"><span>Atajos</span><div class="chips"><button class="chip" data-h="hoy">Hoy</button><button class="chip" data-h="ayer">Ayer</button><button class="chip" data-h="7">7 días</button><button class="chip" data-h="mes">Este mes</button><button class="chip" data-h="">Quitar</button></div></div>
       <p class="sec chico" id="h-res"></p>
     </div>
-    <div id="lista" class="lista"></div>`;
+    <div id="lista" class="lista"></div>
+    <a class="banda-dia" href="#/metricas/dia">${icono('reloj')} <span><b>Cierre de hoy</b><small>Lo que entró, lo que se cobró y la ganancia</small></span><span class="flecha">›</span></a>`;
   const pintar = () => {
     const q = busqueda.trim().toLowerCase();
-    const atr = new Set(av.atrasadas.map((o) => o.id));
     const fl = ordenes.filter((o) => {
-      if (filtro === 'activos' && !ESTADOS_ABIERTOS.includes(o.estado) && !esListo(o.estado)) return false;
+      if (filtro === 'arreglar' && !POR_ARREGLAR.includes(o.estado)) return false;
       if (filtro === 'listos' && !esListo(o.estado)) return false;
       if (filtro === 'entregados' && !['entregado', 'no_reparable'].includes(o.estado)) return false;
       if (!q) return true;
-      return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.equipo?.imei, o.equipo?.marca, o.equipo?.modelo]
+      return [o.numero, o.cliente?.nombre, o.cliente?.whatsapp, o.equipo?.imei, o.equipo?.marca, o.equipo?.modelo, o.falla]
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
-    if (filtro === 'activos') fl.sort((a, b) => esListo(b.estado) - esListo(a.estado));   // los listos para entregar, arriba
-    // historial: por fecha de entrega (entregados) o de ingreso (todos), y por técnico
+    if (filtro === 'arreglar') {
+      if (orden === 'llegada') fl.sort((a, b) => a.recibido_en - b.recibido_en);
+      else fl.sort((a, b) => (a.fecha_estimada || Infinity) - (b.fecha_estimada || Infinity) || a.recibido_en - b.recibido_en);
+    }
+    if (filtro === 'listos') fl.sort((a, b) => (a.listo_en || 0) - (b.listo_en || 0));   // el que más lleva esperando, arriba
     const conHist = filtro === 'entregados' || filtro === 'todos';
     $('#hist').hidden = !conHist;
+    $('#orden').hidden = filtro !== 'arreglar';
     if (conHist) {
       const campo = filtro === 'entregados' ? 'entregado_en' : 'recibido_en';
       const d = deSoloFecha(hist.desde), h = deSoloFecha(hist.hasta);
-      const filtradas = filtrarHistorial(fl, { campo, desde: d, hasta: h != null ? h + 86400000 : null, tecnico: hist.tecnico });
+      const filtradas = filtrarHistorial(fl, { campo, desde: d, hasta: h != null ? h + 86400000 : null });
       fl.length = 0; fl.push(...filtradas);
       if (filtro === 'entregados') fl.sort((a, b) => (b.entregado_en || 0) - (a.entregado_en || 0));
       const total = fl.reduce((s, o) => s + (Number(o.monto) || 0), 0);
-      $('#h-res').textContent = (d || h || hist.tecnico)
-        ? `${fl.length} ${filtro === 'entregados' ? 'entregados' : 'equipos'}${hist.tecnico ? ' de ' + hist.tecnico : ''} · ${pesos(total)} en valor de arreglos.`
+      $('#h-res').textContent = (d || h)
+        ? `${fl.length} ${filtro === 'entregados' ? 'entregados' : 'equipos'} · ${pesos(total)} cobrado en arreglos.`
         : `Elige fechas para revisar ${filtro === 'entregados' ? 'lo entregado' : 'lo que ingresó'} en días anteriores.`;
     }
-    $('#lista').innerHTML = fl.length ? fl.map((o) => (esListo(o.estado)
-      ? `<div class="aviso">${tarjetaOrden(o, atr.has(o.id))}<button class="btn chico" data-entregar="${esc(o.id)}">Entregar y registrar pago</button></div>`
-      : tarjetaOrden(o, atr.has(o.id)))).join('')
-      : `<div class="vacio">${ordenes.length ? 'No hay equipos con ese filtro.' : 'Aún no hay equipos.<br>Toca <b>+</b> para registrar el primer ingreso.'}</div>`;
+    const vacio = filtro === 'arreglar' ? (ordenes.length ? 'No hay equipos por arreglar. 🎉' : 'Aún no hay equipos.<br>Toca <b>+ Ingreso</b> para registrar el primero.')
+      : filtro === 'listos' ? 'No hay equipos esperando que los recojan.' : 'No hay equipos con ese filtro.';
+    $('#lista').innerHTML = fl.length ? fl.map((o) => (conHist ? tarjetaOrden(o, false)
+      : tarjetaTaller(o, { ahora, reps: repsDe.get(o.id) || [], conFoto: fotoDe.get(o.id) }))).join('') : `<div class="vacio">${vacio}</div>`;
+    for (const div of $$('[data-foto]', vista())) {
+      N.imagen(div.dataset.foto).then((b) => { div.innerHTML = b ? `<img src="${URL.createObjectURL(b)}" alt="">` : icono('ventas'); });
+    }
   };
   pintar();
   $('#q').addEventListener('input', (e) => { busqueda = e.target.value; pintar(); });
   $('#hist').addEventListener('change', (e) => {
     if (e.target.id === 'h-desde') hist.desde = e.target.value;
     if (e.target.id === 'h-hasta') hist.hasta = e.target.value;
-    if (e.target.id === 'h-tec') hist.tecnico = e.target.value;
     pintar();
   });
   $('#hist').addEventListener('click', (e) => {
@@ -268,7 +343,7 @@ async function vistaInicio() {
     const hoy = new Date(N.ahora()); hoy.setHours(0, 0, 0, 0);
     const dias = (n) => soloFecha(hoy.getTime() + n * 86400000);
     const k = b.dataset.h;
-    if (k === '') { hist.desde = hist.hasta = ''; hist.tecnico = ''; $('#h-tec').value = ''; }
+    if (k === '') { hist.desde = hist.hasta = ''; }
     else if (k === 'hoy') { hist.desde = hist.hasta = dias(0); }
     else if (k === 'ayer') { hist.desde = hist.hasta = dias(-1); }
     else if (k === '7') { hist.desde = dias(-6); hist.hasta = dias(0); }
@@ -276,13 +351,42 @@ async function vistaInicio() {
     $('#h-desde').value = hist.desde; $('#h-hasta').value = hist.hasta;
     pintar();
   });
+  $('#b-notis')?.addEventListener('click', async () => { await Notification.requestPermission(); router(); });
   vista().addEventListener('click', async (e) => {
     const en = e.target.closest('[data-entregar]');
     if (en) return entregar(await db.obtener('ordenes', en.dataset.entregar), () => router());
+    const av = e.target.closest('[data-avanzar]');
+    if (av) { av.disabled = true; return ponerEstado(await db.obtener('ordenes', av.dataset.avanzar), av.dataset.e, null, () => router()); }
+    const rc = e.target.closest('[data-recordar]');
+    if (rc) return abrirMensajeria({ tipo: 'orden', registro: await db.obtener('ordenes', rc.dataset.recordar), plantilla: 'sin_reclamar' });
+    const o = e.target.closest('[data-o]');
+    if (o) { orden = o.dataset.o; localStorage.setItem('mt_orden', orden); $$('#orden .chip').forEach((c) => c.classList.toggle('on', c === o)); return pintar(); }
     const f = e.target.closest('[data-f]');
     if (f) { e.preventDefault(); filtro = f.dataset.f; $$('#filtros .chip').forEach((c) => c.classList.toggle('on', c.dataset.f === filtro)); pintar(); }
   });
 }
+
+// ---------- aviso: a un arreglo le queda 1 hora ----------
+async function revisarHoraFaltante() {
+  if (!N.estado.dispositivo) return;
+  const ahora = N.ahora();
+  const avisados = new Set(JSON.parse(localStorage.getItem('mt_avisados') || '[]'));
+  const cerca = (await N.lista('ordenes')).filter((o) => POR_ARREGLAR.includes(o.estado) && o.fecha_estimada
+    && o.fecha_estimada > ahora && o.fecha_estimada - ahora <= 3600000 && !avisados.has(o.id + ':' + o.fecha_estimada));
+  for (const o of cerca) {
+    avisados.add(o.id + ':' + o.fecha_estimada);
+    const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Un equipo';
+    const cuerpo = `${eq} de ${o.cliente?.nombre || 'un cliente'}: se entrega en ${duracion(o.fecha_estimada - ahora)}. Estado: ${ESTADOS[o.estado]}.`;
+    let mostrada = false;
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) { await reg.showNotification('Queda 1 hora', { body: cuerpo, tag: 'hora-' + o.id, data: { url: '#/orden/' + o.id } }); mostrada = true; } } catch { /* sin notificación del sistema */ }
+    }
+    if (!mostrada || !document.hidden) toast(`Queda 1 hora: ${cuerpo}`, 'error');
+  }
+  localStorage.setItem('mt_avisados', JSON.stringify([...avisados].slice(-300)));
+}
+setInterval(revisarHoraFaltante, 60000);
+setTimeout(revisarHoraFaltante, 5000);
 
 export function tarjetaOrden(o, atrasada = false) {
   const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo';
@@ -293,7 +397,7 @@ export function tarjetaOrden(o, atrasada = false) {
     <div class="t-fila"><span class="num">${esc(o.numero)}</span><span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span></div>
     <div class="t-titulo">${esc(o.cliente?.nombre)}</div>
     <div class="t-sub">${esc(eq)}${o.falla ? ' · ' + esc(o.falla.slice(0, 60)) : ''}</div>
-    ${o.tecnico ? `<div class="t-sub">${icono('tecnico', 'mini')} ${esc(o.tecnico)}</div>` : ''}
+    ${o.recibido_por ? `<div class="t-sub chico">Ingresó: ${esc(o.recibido_por)}</div>` : ''}
     <div class="t-fila t-pie"><span class="${atrasada ? 'rojo' : ''}">${icono('reloj')} ${esc(fechaTxt)}</span>${o.monto ? `<span>${pesos(o.monto)}</span>` : ''}</div>
     ${o._sucio ? '<span class="punto-pend" title="Por subir al PC"></span>' : ''}${o._rechazo ? `<div class="rojo t-sub">El PC rechazó: ${esc(o._rechazo)}</div>` : ''}
   </a>`;

@@ -21,7 +21,7 @@ async function datos() {
 /** Pestañas de Métricas: resumen, cierre del día, técnicos y actividad. */
 export function pestanas(activa) {
   return `<nav class="chips pestanas" aria-label="Secciones de métricas">${[
-    ['', 'Resumen'], ['dia', 'Cierre del día'], ['tecnicos', 'Técnicos'], ['actividad', 'Actividad'], ['registro', 'Registro de ingresos'],
+    ['', 'Resumen'], ['dia', 'Cierre del día'], ['tecnicos', 'Técnicos'], ['actividad', 'Actividad'], ['deudas', 'Deudas'], ['registro', 'Registro de ingresos'],
   ].map(([k, t]) => `<a class="chip ${k === activa ? 'on' : ''}" href="#/metricas${k ? '/' + k : ''}">${t}</a>`).join('')}</nav>`;
 }
 

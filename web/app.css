@@ -496,3 +496,6 @@ h2 small.sec { font-size: .75rem; font-weight: 500; }
 @keyframes brillar { 50% { box-shadow: 0 0 14px #ff7a0088; } }
 .chips.chico { align-items: center; }
 button.stat, button.banda-dia { font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.plan-deudas .stat { font-size: clamp(.95rem, 4.2vw, 1.3rem); }
+.consejo { margin: 6px 0 0; padding: 10px 12px; border-radius: 12px; background: #1d1a10; line-height: 1.45; }
+.tt.deuda .t-fila { align-items: baseline; }

@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catalogo")
+TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catalogo", "deudas")
 ESTADOS_CATALOGO = ("arreglando", "disponible", "reservado", "vendido")
 MODALIDADES = ("contado", "apartado")
 ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
@@ -169,6 +169,29 @@ def validar(tabla: str, datos) -> None:
             raise ErrorDatos("el repuesto apartado necesita la fecha en que se debe pagar")
         for c in ("fecha", "fecha_pago", "pagado_en"):
             _num(datos, c)
+    elif tabla == "deudas":
+        # deuda o gasto fijo del taller (arriendo, servicios, préstamos…) con sus pagos
+        if not str(datos.get("nombre", "")).strip():
+            raise ErrorDatos("la deuda necesita un nombre")
+        if datos.get("monto") in (None, ""):
+            raise ErrorDatos("la deuda necesita el valor")
+        _num(datos, "monto")
+        if datos.get("frecuencia") not in ("mensual", "unica"):
+            raise ErrorDatos("la deuda es mensual o de un solo pago")
+        if datos.get("frecuencia") == "mensual":
+            dia = datos.get("dia_pago")
+            if isinstance(dia, bool) or not isinstance(dia, int) or not 1 <= dia <= 31:
+                raise ErrorDatos("el día de pago va del 1 al 31")
+        for c in ("vence", "aviso_dias", "desde"):
+            _num(datos, c)
+        pagos = datos.get("pagos") or []
+        if not isinstance(pagos, list):
+            raise ErrorDatos("los pagos deben ser una lista")
+        for p in pagos:
+            if not isinstance(p, dict):
+                raise ErrorDatos("pago no válido")
+            _num(p, "monto")
+            _num(p, "fecha")
 
 
 class Base:

@@ -401,6 +401,18 @@ class PruebasDatos(unittest.TestCase):
             with self.assertRaises(ErrorDatos, msg=txt):
                 v("catalogo", malo)
 
+    def test_validacion_de_deudas(self):
+        v = validar
+        bien = {"nombre": "Arriendo", "monto": 900000, "frecuencia": "mensual", "dia_pago": 5,
+                "pagos": [{"periodo": "2026-12", "monto": 900000, "fecha": 1}]}
+        v("deudas", bien)
+        v("deudas", {"nombre": "Préstamo", "monto": 50000, "frecuencia": "unica", "vence": 10})
+        for malo, txt in [({**bien, "nombre": ""}, "nombre"), ({**bien, "monto": -5}, "monto"),
+                          ({**bien, "frecuencia": "anual"}, "frecuencia"), ({**bien, "dia_pago": 40}, "día"),
+                          ({**bien, "pagos": [{"monto": -1}]}, "pago")]:
+            with self.assertRaises(ErrorDatos, msg=txt):
+                v("deudas", malo)
+
     def test_letras(self):
         self.assertEqual([letra_para(i) for i in (0, 1, 25, 26, 27, 51, 52)], ["A", "B", "Z", "AA", "AB", "AZ", "BA"])
 

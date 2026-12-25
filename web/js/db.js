@@ -1,7 +1,7 @@
 // Almacenamiento local del celular (IndexedDB). Todo lo del día queda aquí aunque no haya PC.
 const NOMBRE = 'moviltec';
-const VERSION = 3;   // 2: repuestos · 3: catálogo de celulares para vender
-export const STORES = ['ordenes', 'eventos', 'fotos', 'ventas', 'config', 'archivos', 'meta', 'repuestos', 'catalogo'];
+const VERSION = 4;   // 2: repuestos · 3: catálogo de celulares para vender · 4: deudas
+export const STORES = ['ordenes', 'eventos', 'fotos', 'ventas', 'config', 'archivos', 'meta', 'repuestos', 'catalogo', 'deudas'];
 
 let _db;
 export function abrir() {

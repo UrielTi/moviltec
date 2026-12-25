@@ -7,6 +7,7 @@ import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha, esListo } from './mens
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar, ponerEstado } from './ordenes.js';
 import { margenOrden } from './metricas.js';
+import { vistaDeudas, vistaDeudaForm, deudasPorRecordar } from './deudas.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
@@ -164,7 +165,7 @@ async function router() {
   document.body.classList.remove('sin-nav');
   // el botón flotante de ingreso se esconde en formularios y donde ya hay botones abajo
   document.body.classList.toggle('sin-fab', /ingreso|editar|nuev[ao]|ajustes/.test(h));
-  marcarNav('/' + ({ catalogo: 'ventas', venta: 'ventas' }[partes[0]] || partes[0] || ''));
+  marcarNav('/' + ({ catalogo: 'ventas', venta: 'ventas', deudas: 'metricas', deuda: 'metricas' }[partes[0]] || partes[0] || ''));
   try {
     if (!partes.length) return await vistaInicio();
     if (partes[0] === 'avisos') return await vistaAvisos();
@@ -183,6 +184,10 @@ async function router() {
     if (partes[0] === 'metricas' && partes[1] === 'dia') return await vistaCierre(vista(), q);
     if (partes[0] === 'metricas' && partes[1] === 'tecnicos') return await vistaTecnicos(vista());
     if (partes[0] === 'metricas' && partes[1] === 'actividad') return await vistaActividad(vista());
+    if (partes[0] === 'metricas' && partes[1] === 'deudas') { location.hash = '#/deudas'; return; }
+    if (partes[0] === 'deudas' && partes[1] === 'nueva') return await vistaDeudaForm(vista(), null);
+    if (partes[0] === 'deudas') return await vistaDeudas(vista());
+    if (partes[0] === 'deuda') return await vistaDeudaForm(vista(), partes[1]);
     if (partes[0] === 'metricas' && partes[1] === 'registro') { titulo('Registro de ingresos'); return await vistaRegistro(vista()); }
     if (partes[0] === 'metricas') return await vistaMetricas();
     if (partes[0] === 'repuestos') return await vistaRepuestos(vista());
@@ -269,9 +274,11 @@ async function vistaInicio() {
   const conCosto = [...porArreglar, ...listos].filter((o) => Number(o.monto) > 0 && ((repsDe.get(o.id) || []).length || (o.invertido != null && o.invertido !== '')));
   const ganEnCurso = conCosto.reduce((s, o) => s + margenOrden(o, repsDe.get(o.id) || []).ganancia, 0);
   const pagar = recordarPagos(repuestos, ahora);
+  const deudasAviso = await deudasPorRecordar(ahora);
   if (!['arreglar', 'listos', 'entregados', 'todos'].includes(filtro)) filtro = 'arreglar';
   vista().innerHTML = `
     ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < ahora) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
+    ${deudasAviso.length ? `<a class="banda-aviso" href="#/deudas">${icono('pesos')} <span><b>${deudasAviso.some((x) => x.e.estado === 'vencida') ? 'Hay deudas vencidas' : deudasAviso.length === 1 ? `${esc(deudasAviso[0].d.nombre)}: se paga pronto` : `${deudasAviso.length} deudas se pagan pronto`}</b><small>${esc(pesos(deudasAviso.reduce((s, x) => s + x.e.falta, 0)))} · ${esc(deudasAviso.map((x) => x.d.nombre).slice(0, 3).join(', '))}</small></span></a>` : ''}
     ${'Notification' in window && Notification.permission === 'default' ? `<button class="banda-dia" id="b-notis">${icono('reloj')} <span><b>Activar avisos</b><small>Te avisa cuando a un arreglo le quede 1 hora</small></span><span class="flecha">›</span></button>` : ''}
     <div class="stats">
       <button class="stat" data-f="arreglar">${porArreglar.length}<small>Por arreglar</small></button>
@@ -382,6 +389,18 @@ async function revisarHoraFaltante() {
       try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) { await reg.showNotification('Queda 1 hora', { body: cuerpo, tag: 'hora-' + o.id, data: { url: '#/orden/' + o.id } }); mostrada = true; } } catch { /* sin notificación del sistema */ }
     }
     if (!mostrada || !document.hidden) toast(`Queda 1 hora: ${cuerpo}`, 'error');
+  }
+  const hoyK = new Date(ahora).toDateString();
+  for (const { d, e } of await deudasPorRecordar(ahora)) {
+    const k = 'deuda:' + d.id + ':' + e.periodo + ':' + hoyK;
+    if (avisados.has(k)) continue;
+    avisados.add(k);
+    const cuerpo = `${d.nombre}: ${e.estado === 'vencida' ? 'está vencida' : e.dias <= 0 ? 'se paga hoy' : `se paga en ${e.dias} ${e.dias === 1 ? 'día' : 'días'}`}. Falta ${pesos(e.falta)}.`;
+    try {
+      const reg = 'Notification' in window && Notification.permission === 'granted' && await navigator.serviceWorker?.getRegistration();
+      if (reg) await reg.showNotification('Deuda por pagar', { body: cuerpo, tag: 'deuda-' + d.id, data: { url: '#/deudas' } });
+      else toast(cuerpo, 'error');
+    } catch { toast(cuerpo, 'error'); }
   }
   localStorage.setItem('mt_avisados', JSON.stringify([...avisados].slice(-300)));
 }

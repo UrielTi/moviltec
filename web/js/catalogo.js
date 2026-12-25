@@ -9,7 +9,7 @@ import { titulo } from './app.js';
 import { abrirMensajeria } from './ordenes.js';
 import { soloFecha, deSoloFecha } from './equipo.js';
 
-const MARCAS = ['Apple', 'Samsung', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Vivo', 'Realme', 'Honor', 'Tecno', 'Infinix', 'ZTE', 'Google'];
+const MARCAS = ['Apple', 'Samsung', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Vivo', 'Realme', 'Honor', 'Tecno', 'Infinix', 'ZTE', 'Google Pixel'];
 
 /** Pestañas de Ventas. */
 export function pestanasVentas(activa) {

@@ -78,6 +78,69 @@ function pintarSync() {
   el.title = e.error || (e.ultimaSync ? 'Última sincronización ' + tiempoRelativo(e.ultimaSync) : '');
 }
 
+// ---------- hoja de Estado: conexión, pendientes, quién está al día y versiones ----------
+const RED = { pc: 'en el PC', taller: 'en el taller', distancia: 'a distancia' };
+async function hojaEstado() {
+  const { el: h } = hoja('<h3>Estado</h3><div id="est-cuerpo" class="pila"><p class="sec">Cargando…</p></div>');
+  const pintar = async () => {
+    if (!h.isConnected) return;
+    const e = N.estado;
+    const [p, equipo, vApp, vPC] = await Promise.all([N.detallePendientes(), N.equipo(), N.versionApp(), db.meta('version_pc', '')]);
+    const vGit = (await db.meta('version_github', null))?.v || '';
+    const totalPend = Object.values(p).reduce((s, n) => s + n, 0) - (p.ingresos || 0);
+    const otros = totalPend - (p.ordenes || 0) - (p.archivos || 0) - (p.fotos || 0);   // cada foto ya cuenta en archivos
+    const conexion = !e.dispositivo ? ['off', 'Este celular no está emparejado con el PC.']
+      : e.sincronizando ? ['gira', 'Sincronizando ahora…']
+      : e.enLinea ? ['ok', `Conectado al PC ${e.remoto ? '(a distancia, por Tailscale)' : '(en el taller)'}.`]
+      : ['off', `Sin conexión con el PC${e.ultimaSync ? ' desde ' + tiempoRelativo(e.ultimaSync) : ''}. ¿Está encendido y con Moviltec abierto?`];
+    const lineasPend = [
+      p.ingresos ? `${p.ingresos} ${p.ingresos === 1 ? 'ingreso nuevo' : 'ingresos nuevos'}` : '',
+      (p.ordenes || 0) - (p.ingresos || 0) > 0 ? `${p.ordenes - p.ingresos} ${p.ordenes - p.ingresos === 1 ? 'orden cambiada' : 'órdenes cambiadas'}` : '',
+      p.archivos ? `${p.archivos} ${p.archivos === 1 ? 'foto' : 'fotos'}` : '',
+      otros > 0 ? `${otros} ${otros === 1 ? 'cambio más' : 'cambios más'} (historial, pagos, ventas…)` : '',
+    ].filter(Boolean);
+    const otrosDisp = equipo.filter((d) => !d.revocado && d.id !== e.dispositivo?.id);
+    let avisoV = '';
+    if (vGit && vPC && N.versionMayor(vGit, vPC)) avisoV = `<p class="aviso-est pend">Hay una versión nueva (${esc(vGit)}). En el PC toca <b>Actualizar ahora</b>.</p>`;
+    else if (vPC && vApp && N.versionMayor(vPC, vApp)) avisoV = `<p class="aviso-est pend">El PC ya tiene la ${esc(vPC)}. Cierra la app del todo y ábrela otra vez para actualizarla.</p>`;
+    else if (vApp && (vPC || vGit)) avisoV = '<p class="aviso-est ok">Todo actualizado.</p>';
+    $('#est-cuerpo', h).innerHTML = `
+      <div class="tarjeta-plana">
+        <h3><span class="punto-est ${conexion[0]}"></span> Conexión</h3>
+        <p>${esc(conexion[1])}</p>
+        ${e.error && !e.enLinea && e.error !== 'Sin conexión con el PC' ? `<p class="sec chico">${esc(e.error)}</p>` : ''}
+        <p class="sec chico">Última sincronización: ${e.ultimaSync ? esc(tiempoRelativo(e.ultimaSync)) : 'nunca'}</p>
+      </div>
+      <div class="tarjeta-plana">
+        <h3>Por subir al PC</h3>
+        ${lineasPend.length ? `<ul class="lista-est">${lineasPend.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+          <p class="sec chico">${e.enLinea ? 'Se están subiendo; en unos segundos llegan al PC.' : 'Está guardado en este celular, no se pierde. Sube solo cuando el PC esté encendido y este celular tenga conexión con él (Wi-Fi del taller o Tailscale).'}</p>`
+        : '<p>Nada pendiente: todo lo de este celular ya está en el PC.</p>'}
+      </div>
+      <div class="tarjeta-plana">
+        <h3>¿Cuándo lo ven los demás?</h3>
+        <p class="sec chico">Cuando algo llega al PC, cada celular lo recibe en su siguiente sincronización: cada 20 segundos si tiene la app abierta, o apenas la abra.</p>
+        ${otrosDisp.length ? `<ul class="lista-est">${otrosDisp.map((d) => `<li><b>${esc(d.nombre)}</b> <span class="sec">· ${d.ultimo_sync ? 'se conectó ' + esc(tiempoRelativo(d.ultimo_sync)) + (RED[d.red] ? ' ' + RED[d.red] : '') : 'nunca se ha conectado'}</span></li>`).join('')}</ul>
+          <p class="sec chico">Si alguien se conectó antes de tu último cambio, todavía no lo tiene.</p>` : ''}
+      </div>
+      <div class="tarjeta-plana">
+        <h3>Versión</h3>
+        <dl class="datos">
+          <dt>Esta app</dt><dd>${esc(vApp || '—')}</dd>
+          <dt>PC del taller</dt><dd>${esc(vPC || '—')}</dd>
+          <dt>Última publicada</dt><dd>${esc(vGit || '—')}</dd>
+        </dl>
+        ${avisoV}
+      </div>
+      <button class="btn" id="est-sync">${icono('sync')} Sincronizar ahora</button>`;
+    $('#est-sync', h).addEventListener('click', () => N.sincronizar());
+  };
+  try { await pintar(); } catch (err) { $('#est-cuerpo', h).innerHTML = `<p class="rojo">${esc(err.message)}</p>`; }
+  N.versionGitHub().then(() => pintar()).catch(() => {});
+  const quitar = N.escuchar?.((ev) => { if (ev.tipo === 'sync') pintar(); });
+  const t = setInterval(() => { if (!h.isConnected) { clearInterval(t); quitar?.(); } }, 1000);
+}
+
 function marcarNav(ruta) {
   $$('.nav a').forEach((a) => a.classList.toggle('activo', a.dataset.r === '/' ? ruta === '/' : ruta.startsWith(a.dataset.r)));
 }
@@ -464,7 +527,7 @@ async function arrancar() {
   pintarSync();
   addEventListener('hashchange', router);
   $('#atras').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
-  $('#sync').addEventListener('click', () => N.sincronizar());
+  $('#sync').addEventListener('click', () => { N.sincronizar(); hojaEstado(); });
   router();
   N.iniciarSyncAutomatica();
   if ('serviceWorker' in navigator && window.isSecureContext) {

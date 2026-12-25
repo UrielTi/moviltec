@@ -65,6 +65,42 @@ export async function siguienteNumero(tipo) {
   return n;
 }
 
+/** Qué falta por subir al PC, por tipo. */
+export async function detallePendientes() {
+  const r = {};
+  for (const t of TABLAS) {
+    const l = (await db.todos(t)).filter((x) => x._sucio);
+    if (t === 'ordenes') {
+      r.ingresos = l.filter((o) => !o._subido).length;   // nunca han llegado al PC
+      r.ordenes = l.length;
+    } else r[t] = l.length;
+  }
+  r.archivos = (await db.todos('archivos')).filter((a) => !a.subido).length;
+  return r;
+}
+
+const REPO = 'UrielTi/moviltec';
+const numeroV = (v) => String(v || '').replace(/^v/, '').split('.').map(Number).reduce((s, n) => s * 1000 + (n || 0), 0);
+export const versionMayor = (a, b) => numeroV(a) > numeroV(b);
+/** Versión de esta app (la del caché del service worker). */
+export async function versionApp() {
+  try { const k = (await caches.keys()).find((x) => x.startsWith('moviltec-v')); return k ? k.slice('moviltec-v'.length) : ''; } catch { return ''; }
+}
+/** Última versión publicada en GitHub: la que dijo el PC, o se pregunta directo (una vez por hora). */
+export async function versionGitHub(forzar = false) {
+  const c = await db.meta('version_github', null);
+  if (c && !forzar && Date.now() - c.hora < 3600000) return c.v;
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(`https://api.github.com/repos/${REPO}/tags?per_page=30`, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    const vs = (await r.json()).map((t) => t.name).filter((n) => /^v\d+\.\d+\.\d+$/.test(n));
+    const v = vs.sort((a, b) => numeroV(b) - numeroV(a))[0]?.slice(1) || '';
+    if (v) await db.ponerMeta('version_github', { v, hora: Date.now() });
+    return v || c?.v || '';
+  } catch { return c?.v || ''; }
+}
+
 async function contarPendientes() {
   let n = 0;
   for (const t of TABLAS) n += (await db.todos(t)).filter((r) => r._sucio).length;
@@ -180,7 +216,7 @@ export async function sincronizar() {
         const actual = await db.obtener(c.tabla, c.id);
         if (!puedeLimpiar(actual, c)) continue;
         const motivo = rechazos.get(c.tabla + '/' + c.id);
-        await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : {}) });
+        await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : { _subido: 1 }) });
       }
       subidos += enviados.length - rechazos.size;
       const porTabla = {};
@@ -191,7 +227,7 @@ export async function sincronizar() {
           const local = await db.obtener(t, c.id);
           if (decidirEntrante(local, c) === 'aplicar') {
             if (!local || local.actualizado !== c.actualizado || local.por !== c.por) bajados++;
-            aplicar.push(aLocal(c));
+            aplicar.push({ ...aLocal(c), _subido: 1 });
           }
         }
         if (aplicar.length) await db.ponerVarios(t, aplicar);
@@ -199,6 +235,8 @@ export async function sincronizar() {
       await db.ponerMeta('desde', d.hasta);
       if (Array.isArray(d.direcciones) && d.direcciones.length) await db.ponerMeta('servidores', d.direcciones);
       if (Array.isArray(d.equipo)) await db.ponerMeta('equipo', d.equipo);
+      if (d.version) await db.ponerMeta('version_pc', d.version);
+      if (d.ultima_version) await db.ponerMeta('version_github', { v: d.ultima_version, hora: Date.now() });
       const quedan = await contarPendientes();
       if (!d.mas && (quedan === 0 || enviados.length === 0 || vuelta > 3)) break;
     }

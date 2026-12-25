@@ -457,3 +457,12 @@ h2 small.sec { font-size: .75rem; font-weight: 500; }
 .tarjeta.registro p { margin: 2px 0; }
 .ajustes { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--borde); padding-top: 8px; }
 .ajustes p { margin: 0; }
+.punto-est { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--verde); vertical-align: middle; }
+.punto-est.off { background: var(--rojo); }
+.punto-est.gira, .punto-est.pend { background: var(--naranja); }
+.lista-est { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.aviso-est { margin: 4px 0 0; padding: 8px 10px; border-radius: 10px; }
+.aviso-est.pend { background: #3a2408; color: #ffb84d; }
+.aviso-est.ok { background: #0d2a1a; color: var(--verde); }
+.chip .chip-x { margin-left: 8px; padding: 0 2px; opacity: .7; font-weight: 700; }
+.chip .chip-x:hover { opacity: 1; }

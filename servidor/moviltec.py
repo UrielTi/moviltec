@@ -32,7 +32,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.6.8"
+VERSION = "1.6.9"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -121,6 +121,19 @@ class Estado:
         if self.remoto.get("nombre"):
             propios.add(self.remoto["nombre"])
         return u.hostname.lower() in propios
+
+    def actualizacion_en_cache(self) -> dict | None:
+        """Lo último que se sabe de GitHub, sin esperar: si está viejo lo refresca en segundo plano."""
+        if (not self.actualizacion or time.time() - self.actualizacion_hora > 3600) and not getattr(self, "_buscando", False):
+            self._buscando = True
+
+            def buscar():
+                try:
+                    self.buscar_actualizacion(True)
+                finally:
+                    self._buscando = False
+            threading.Thread(target=buscar, daemon=True).start()
+        return self.actualizacion
 
     def buscar_actualizacion(self, forzar=False) -> dict:
         if forzar or not self.actualizacion or time.time() - self.actualizacion_hora > 3600:
@@ -329,6 +342,10 @@ def crear_manejador(est: Estado):
                                              self.client_address[0])
                     r["direcciones"] = est.direcciones()
                     r["equipo"] = est.base.equipo()
+                    r["version"] = VERSION
+                    a = est.actualizacion_en_cache()
+                    if a and a.get("version"):
+                        r["ultima_version"] = a["version"]
                     return self._json(200, r)
                 return self._json(404, {"error": "No encontrado"})
             except ErrorDatos as e:

@@ -15,7 +15,7 @@ import { formRepuesto, listaRepuestos, activarLista } from './repuestos.js';
 import { margenOrden } from './metricas.js';
 
 const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
-const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo'];
+const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo', 'Google Pixel'];
 const ACCESORIOS = ['Cargador', 'Cable', 'Estuche', 'Vidrio templado', 'Caja', 'Lápiz'];
 const { CHEQUEO } = M;
 const PASOS = ['Cliente', 'Equipo', 'Estado', 'Desbloqueo', 'Falla y valor', 'Firma'];
@@ -68,6 +68,11 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
   let desbloqueoCambiado = false;
   let paso = 0;
   const pasos = previa ? PASOS.slice(0, 5) : PASOS;
+  // marcas escritas a mano en ingresos anteriores quedan como píldoras (con × por si se escribieron mal)
+  const ocultas = new Set((await db.meta('marcas_ocultas', [])).map((m) => m.toLowerCase()));
+  const conocida = (m) => MARCAS.some((x) => x.toLowerCase() === m.toLowerCase());
+  const extras = [...new Set((await N.lista('ordenes', { conAnulados: true })).map((x) => (x.equipo?.marca || '').trim())
+    .filter((m) => m && !conocida(m) && !ocultas.has(m.toLowerCase())))].sort();
   let firma = null;
 
   el.innerHTML = `${previa ? '' : `<div class="chips modo"><a class="chip ${rapido ? 'on' : ''}" href="#/ingreso">Rápido</a><a class="chip ${rapido ? '' : 'on'}" href="#/ingreso/completo">Completo (chequeo, firma)</a></div>`}
@@ -88,7 +93,7 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
     </section>
     <section data-paso="1" class="pila" hidden>
       <h2>Equipo</h2>
-      ${chips('marca', MARCAS, o.equipo.marca)}
+      ${chips('marca', [...MARCAS, ...extras], o.equipo.marca)}
       <label class="lbl">Marca (o toca una arriba)<input class="campo" name="e_marca" value="${esc(o.equipo.marca)}" autocapitalize="words"></label>
       <label class="lbl">Modelo<input class="campo" name="e_modelo" value="${esc(o.equipo.modelo)}" placeholder="Ej. Galaxy A52, iPhone 13"></label>
       <label class="lbl sc">Color<input class="campo" name="e_color" value="${esc(o.equipo.color)}"></label>
@@ -158,6 +163,34 @@ export async function vistaIngreso(el, idOrden, { completo = false, garantiaDe =
     <div class="barra-accion"><button class="btn sec" id="b-atras">Atrás</button><button class="btn" id="b-sig">Siguiente</button></div>`;
 
   const f = $('#f-ing', el);
+  // marcas propias: llevan una × para quitarlas
+  const grupoMarca = $('[data-chips="marca"]', el);
+  const ponerX = (b) => { if (!b.querySelector('.chip-x')) b.insertAdjacentHTML('beforeend', '<span class="chip-x" role="button" aria-label="Quitar marca">×</span>'); };
+  $$('.chip', grupoMarca).forEach((b) => { if (!conocida(b.dataset.v)) ponerX(b); });
+  grupoMarca.addEventListener('click', async (e) => {
+    const x = e.target.closest('.chip-x'); if (!x) return;
+    e.stopPropagation();
+    const b = x.closest('.chip'), m = b.dataset.v;
+    b.remove();
+    if (f.e_marca.value.trim().toLowerCase() === m.toLowerCase()) f.e_marca.value = '';
+    const l = await db.meta('marcas_ocultas', []);
+    if (!l.some((y) => y.toLowerCase() === m.toLowerCase())) await db.ponerMeta('marcas_ocultas', [...l, m]);
+  }, true);
+  const nombrePropio = (s) => s.trim().replace(/\s+/g, ' ').replace(/(^|\s)(\p{Ll})/gu, (t, a, c) => a + c.toUpperCase());
+  f.e_marca.addEventListener('change', async () => {
+    const m = nombrePropio(f.e_marca.value);
+    $$('.chip', grupoMarca).forEach((c) => c.classList.remove('on'));
+    if (!m) return;
+    f.e_marca.value = m;
+    let b = $$('.chip', grupoMarca).find((c) => c.dataset.v.toLowerCase() === m.toLowerCase());
+    if (!b) {
+      grupoMarca.insertAdjacentHTML('beforeend', `<button type="button" class="chip" data-v="${esc(m)}">${esc(m)}</button>`);
+      b = grupoMarca.lastElementChild; ponerX(b);
+      const l = await db.meta('marcas_ocultas', []);   // si se había quitado y se vuelve a escribir, vuelve
+      await db.ponerMeta('marcas_ocultas', l.filter((y) => y.toLowerCase() !== m.toLowerCase()));
+    }
+    b.classList.add('on');
+  });
   activarChips(el);
 
   // tipo de ingreso → orden anterior

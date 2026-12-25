@@ -2,8 +2,8 @@
 import * as N from './nucleo.js';
 import * as db from './db.js';
 import * as M from './mensajes.js';
-import { CATEGORIAS, estadoDeuda, planDePago, pagadoEntre } from './deudas-datos.js';
-import { resumen, resumenRepuestos, periodo } from './metricas.js';
+import { CATEGORIAS, estadoDeuda, planDePago, pagadoEntre, progresoDeuda, gananciaPorTipo, arreglosNecesarios } from './deudas-datos.js';
+import { resumen, resumenRepuestos, periodo, margenOrden, danios } from './metricas.js';
 import { $, $$, esc, toast, hoja, confirmar, comprimir, numero, icono, aInputFecha, deInputFecha } from './ui.js';
 import { titulo } from './app.js';
 import { pestanas } from './equipo.js';
@@ -44,7 +44,17 @@ export async function vistaDeudas(el) {
   const falta = faltaVencido + faltaResto;
   const hoy = new Date(ahora);
   const diasMes = Math.max(1, Math.ceil((new Date(hoy.getFullYear(), hoy.getMonth() + 1, 1).getTime() - ahora) / DIA));
-  const lista = deudas.map((d) => ({ d, e: estadoDeuda(d, ahora) }))
+  // ganancia real de los arreglos entregados (los que tienen costo anotado)
+  const conCosto = ordenes.filter((o) => o.estado === 'entregado' && o.entregado_en)
+    .map((o) => ({ o, m: margenOrden(o, repuestos) }))
+    .filter(({ o, m }) => (o.invertido != null && o.invertido !== '') || m.repuestos > 0);
+  const ganancias = gananciaPorTipo(conCosto.map(({ o, m }) => ({ tipos: danios(o), ganancia: m.ganancia })));
+  const hoyP = periodo('hoy', ahora);
+  const ganadoEn = (p) => { const l = conCosto.filter(({ o }) => o.entregado_en >= p.desde && o.entregado_en < p.hasta); return { n: l.length, g: l.reduce((s, x) => s + x.m.ganancia, 0) }; };
+  const gHoy = ganadoEn(hoyP), gMes = ganadoEn(mes);
+  const conMeta = deudas.some((d) => d.meta_arreglos);
+  const metaArr = conMeta && metaDia ? arreglosNecesarios(metaDia, ganancias) : null;
+  const lista = deudas.map((d) => ({ d, e: progresoDeuda(d, ahora) }))
     .sort((a, b) => ({ vencida: 0, pronto: 1, al_dia: 2, pagada: 3, pausada: 4 }[a.e.estado] - { vencida: 0, pronto: 1, al_dia: 2, pagada: 3, pausada: 4 }[b.e.estado]) || (a.e.vence || Infinity) - (b.e.vence || Infinity));
 
   el.innerHTML = `${pestanas('deudas')}
@@ -65,7 +75,14 @@ export async function vistaDeudas(el) {
       <p class="consejo">${falta > 0
         ? `💡 Con lo que te queda te faltan <b>${esc(M.pesos(falta))}</b> para lo que vence en 30 días.${faltaVencido ? ` Hoy necesitas <b>${esc(M.pesos(faltaVencido))}</b> para lo vencido.` : plan.vencido ? ` Paga ya lo vencido (${esc(M.pesos(plan.vencido))}) con lo que tienes.` : ''}${metaDia ? ` Para lo que viene, apunta a <b>${esc(M.pesos(metaDia))} de ganancia al día</b> (${esc(M.pesos(metaDia * 7))} por semana) y sepáralo apenas entre.` : ''}`
         : `💡 Con lo que te queda ya cubres lo que vence en 30 días. Separa ya esos ${esc(M.pesos(plan.total))} para que no se gasten, y lo que sobre ahórralo para el próximo mes (${esc(M.pesos(plan.mensual))} fijos).`}
-        ${plan.mensual ? ` Tus gastos fijos piden <b>${esc(M.pesos(plan.porDiaMensual))} diarios</b>; quedan ${diasMes} días de este mes.` : ''}</p>
+        ${plan.mensual ? ` Tus gastos fijos piden <b>${esc(M.pesos(plan.porDiaMensual))} diarios</b>; quedan ${diasMes} días de este mes.` : ''}
+        ${metaArr ? `<br>🔧 La meta del día son unos <b>${metaArr.total} ${metaArr.total === 1 ? 'arreglo' : 'arreglos'}</b> (ganas ${esc(M.pesos(ganancias.promedio))} por arreglo en promedio).` : ''}</p>
+      <div class="ganado">
+        <div><b>${esc(M.pesos(gHoy.g))}</b><small>Ganaste hoy · ${gHoy.n} ${gHoy.n === 1 ? 'arreglo' : 'arreglos'}</small></div>
+        <div><b>${esc(M.pesos(gMes.g))}</b><small>Este mes · ${gMes.n} ${gMes.n === 1 ? 'arreglo' : 'arreglos'}</small></div>
+        ${gHoy.g > 0 && lista.some(({ e }) => e.porJuntar > 0) ? `<button class="btn chico" data-apartar-hoy="${gHoy.g}">Apartar lo de hoy</button>` : ''}
+      </div>
+      <p class="sec chico">Solo cuenta la ganancia de arreglos entregados con su costo anotado.</p>
     </div>` : ''}
     <p class="sec chico">${icono('candado', 'mini')} Son tuyas: solo las ves en este celular. Quedan guardadas en el PC del taller, así que si cambias de celular no se pierden (en el PC: Panel › Deudas de cada usuario › Pasar).</p>
     <a class="btn" href="#/deudas/nueva">+ Anotar deuda o gasto</a>
@@ -76,17 +93,67 @@ export async function vistaDeudas(el) {
             <div class="t-fila"><span class="tt-equipo">${esc(d.nombre)}</span><b>${esc(M.pesos(d.monto))}</b></div>
             <div class="tt-cliente">${esc(d.categoria || 'Otro')}${d.frecuencia === 'mensual' ? ` · cada mes, el día ${esc(d.dia_pago)}` : ' · un solo pago'}${d.acreedor ? ' · ' + esc(d.acreedor) : ''}</div>
             <div class="tt-fila"><span class="${CLASE[e.estado]}">${icono('reloj', 'mini')} ${esc(textoVence(e))}</span></div>
-            ${e.pagado > 0 && e.falta ? `<div class="tt-fila"><span class="pill-rep ok">Abonado ${esc(M.pesos(e.pagado))}</span><span class="naranja">Falta ${esc(M.pesos(e.falta))}</span></div>` : ''}
-            ${e.falta && e.estado !== 'pausada' && e.vence && e.estado !== 'vencida' ? `<div class="sec chico">Para llegar: ${esc(M.pesos(Math.ceil(e.falta / Math.max(1, e.dias))))} por día</div>` : ''}
+            ${e.falta && e.estado !== 'pausada' ? `<div class="progreso" title="${e.pct}%"><i class="p-pagado" style="width:${e.pctPagado}%"></i><i class="p-apartado" style="width:${Math.max(0, e.pct - e.pctPagado)}%"></i></div>
+            <div class="tt-fila chico">${e.pagado ? `<span class="verde">Pagado ${esc(M.pesos(e.pagado))}</span>` : ''}${e.apartado ? `<span class="naranja">Apartado ${esc(M.pesos(e.apartado))}</span>` : ''}${e.listo ? '<span class="verde"><b>✓ Ya tienes el dinero</b></span>' : `<span class="sec">Por juntar ${esc(M.pesos(e.porJuntar))}</span>`}</div>` : ''}
+            ${e.porJuntar > 0 && e.estado !== 'pausada' && e.vence && e.estado !== 'vencida' ? `<div class="sec chico">Para llegar: ${esc(M.pesos(Math.ceil(e.porJuntar / Math.max(1, e.dias))))} por día</div>` : ''}
+            ${d.meta_arreglos && e.porJuntar > 0 && e.estado !== 'pausada' ? textoArreglos(arreglosNecesarios(e.porJuntar, ganancias, e.vence ? Math.max(1, e.dias) : null), e) : ''}
           </div>
         </a>
-        ${e.falta && e.estado !== 'pausada' ? `<div class="tt-acciones"><button class="btn chico" data-pagar="${esc(d.id)}">Registrar pago</button></div>` : ''}
+        ${e.falta && e.estado !== 'pausada' ? `<div class="tt-acciones">${e.listo
+          ? `<span class="verde chico">Confírmalo cuando la pagues</span><button class="btn chico" data-pagar="${esc(d.id)}">Ya la pagué</button>`
+          : `<button class="btn sec chico" data-apartar="${esc(d.id)}">Apartar dinero</button><button class="btn chico" data-pagar="${esc(d.id)}">Registrar pago</button>`}</div>` : ''}
       </div>`).join('') : '<div class="vacio">¿Cambiaste de celular? Tus deudas siguen en el PC: ábrelo en el Panel › Deudas de cada usuario y pásalas a este celular.<br><br>Anota aquí el arriendo, los servicios, préstamos o lo que debas pagar. Te recuerda unos días antes y te dice cuánto generar.</div>'}</div>`;
 
-  el.addEventListener('click', async (ev) => {
+  el.onclick = async (ev) => {
     const b = ev.target.closest('[data-pagar]');
-    if (!b) return;
-    if (await pagarDeuda(b.dataset.pagar)) vistaDeudas(el);
+    if (b) { if (await pagarDeuda(b.dataset.pagar)) vistaDeudas(el); return; }
+    const a = ev.target.closest('[data-apartar]');
+    if (a) { if (await apartarDinero(a.dataset.apartar)) vistaDeudas(el); return; }
+    const h = ev.target.closest('[data-apartar-hoy]');
+    if (h) {
+      const pend = lista.filter(({ e }) => e.porJuntar > 0 && e.estado !== 'pausada');
+      if (pend.length === 1) { if (await apartarDinero(pend[0].d.id, Number(h.dataset.apartarHoy))) vistaDeudas(el); return; }
+      const { el: hj, cerrar } = hoja(`<h3>¿Para cuál deuda apartas lo de hoy?</h3><div class="pila">${pend.map(({ d, e }) => `<button class="btn sec" data-para="${esc(d.id)}">${esc(d.nombre)} · falta ${esc(M.pesos(e.porJuntar))}</button>`).join('')}</div>`);
+      hj.addEventListener('click', async (e2) => { const p = e2.target.closest('[data-para]'); if (!p) return; cerrar(); if (await apartarDinero(p.dataset.para, Number(h.dataset.apartarHoy))) vistaDeudas(el); });
+    }
+  };
+}
+
+/** "Te faltan X: ≈ 3 arreglos de Pantalla o 8 de Batería · a la fecha, 2 por semana". */
+function textoArreglos(r, e) {
+  if (!r) return '<div class="sec chico">🔧 Cuando entregues arreglos con su costo anotado, aquí te digo cuántos necesitas.</div>';
+  const tipos = r.porTipo.map((t) => `<b>${t.n}</b> de ${esc(t.tipo.toLowerCase())}`).join(' o ');
+  const ritmo = r.porSemana ? ` · hasta el ${esc(M.fecha(e.vence).split(',')[0])}: ${r.porDia >= 1 ? `${Math.ceil(r.porDia)} al día` : `${r.porSemana} por semana`}` : '';
+  return `<div class="meta-arreglos chico">🔧 Necesitas unos <b>${r.total} arreglos</b>${tipos ? ` (${tipos})` : ''}${ritmo}</div>`;
+}
+
+/** Hoja para apartar (o sacar) dinero para el próximo pago de una deuda. */
+export function apartarDinero(id, sugerido = 0) {
+  return new Promise(async (listo) => {
+    const d = await db.obtener('deudas', id);
+    const p = progresoDeuda(d, N.ahora());
+    let hecho = false;
+    const { el: h, cerrar } = hoja(`<h3>Apartar para ${esc(d.nombre)}</h3>
+      <p class="sec">${esc(textoVence(p))} · llevas ${esc(M.pesos(p.pagado + p.apartado))} de ${esc(M.pesos(d.monto))}</p>
+      <div class="progreso grande"><i class="p-pagado" style="width:${p.pctPagado}%"></i><i class="p-apartado" style="width:${Math.max(0, p.pct - p.pctPagado)}%"></i></div>
+      <div class="chips" id="ap-tipo"><button type="button" class="chip on" data-v="1">Apartar</button>${p.apartado ? '<button type="button" class="chip" data-v="-1">Sacar de lo apartado</button>' : ''}</div>
+      <label class="lbl">¿Cuánto?<input class="campo grande" id="ap-monto" inputmode="numeric" value="${Math.min(sugerido || p.porJuntar, p.porJuntar) || ''}"></label>
+      <p class="sec chico">Es dinero que separas para esta deuda (por ejemplo, en un sobre o una cuenta aparte). Cuando la pagues, toca “Ya la pagué”.</p>
+      <button class="btn" id="ap-ok">Guardar</button>`, { alCerrar: () => listo(hecho) });
+    $('#ap-tipo', h).addEventListener('click', (ev) => { const c = ev.target.closest('.chip'); if (!c) return; $$('#ap-tipo .chip', h).forEach((x) => x.classList.toggle('on', x === c)); });
+    $('#ap-ok', h).addEventListener('click', async () => {
+      const signo = Number($('#ap-tipo .on', h)?.dataset.v || 1);
+      let monto = numero($('#ap-monto', h).value);
+      if (!monto) return toast('Escribe cuánto', 'error');
+      if (signo < 0) monto = Math.min(monto, p.apartado);
+      const actual = await db.obtener('deudas', id);
+      const mov = { id: N.id(), periodo: p.periodo, monto: signo * monto, fecha: N.ahora(), autor: N.estado.dispositivo?.nombre || '' };
+      await N.guardar('deudas', { ...actual, apartados: [...(actual.apartados || []), mov] });
+      hecho = true;
+      const nuevo = progresoDeuda({ ...actual, apartados: [...(actual.apartados || []), mov] }, N.ahora());
+      toast(signo < 0 ? `Sacaste ${M.pesos(monto)}` : nuevo.listo ? `¡${d.nombre}: ya tienes todo el dinero! Confírmalo cuando la pagues.` : `Apartado ${M.pesos(monto)} · faltan ${M.pesos(nuevo.porJuntar)}`, 'ok');
+      cerrar();
+    });
   });
 }
 
@@ -94,10 +161,10 @@ export async function vistaDeudas(el) {
 export function pagarDeuda(id) {
   return new Promise(async (listo) => {
     const d = await db.obtener('deudas', id);
-    const e = estadoDeuda(d, N.ahora());
+    const e = progresoDeuda(d, N.ahora());
     let foto = null, hecho = false;
     const { el: h, cerrar } = hoja(`<h3>Pagar ${esc(d.nombre)}</h3>
-      <p class="sec">${esc(textoVence(e))} · falta ${esc(M.pesos(e.falta))}</p>
+      <p class="sec">${esc(textoVence(e))} · falta ${esc(M.pesos(e.falta))}${e.apartado ? ` · tienes ${esc(M.pesos(e.apartado))} apartados` : ''}</p>
       <label class="lbl">¿Cuánto pagas?<input class="campo grande" id="pg-monto" inputmode="numeric" value="${e.falta || ''}"></label>
       <div class="chips envolver" id="pg-metodo">${M.METODOS_PAGO.map((m, i) => `<button type="button" class="chip ${i ? '' : 'on'}" data-v="${esc(m)}">${esc(m)}</button>`).join('')}</div>
       <label class="btn sec">${icono('camara')} Foto del comprobante (opcional)<input type="file" accept="image/*" hidden id="pg-foto"></label>
@@ -112,7 +179,9 @@ export function pagarDeuda(id) {
       const ahora = N.ahora();
       const pago = { id: N.id(), periodo: e.periodo, monto, metodo: $('#pg-metodo .on', h)?.dataset.v || 'Efectivo', fecha: ahora, autor: N.estado.dispositivo?.nombre || '' };
       if (foto) pago.foto_id = (await N.guardarImagen(foto, { tabla: 'deudas', id }, 'comprobante', `Pago ${pago.periodo}`)).id;
-      await N.guardar('deudas', { ...actual, pagos: [...(actual.pagos || []), pago] });
+      const usado = Math.min(e.apartado, monto);
+      const apartados = usado ? [...(actual.apartados || []), { id: N.id(), periodo: e.periodo, monto: -usado, fecha: ahora, autor: pago.autor, nota: 'usado en el pago' }] : actual.apartados;
+      await N.guardar('deudas', { ...actual, pagos: [...(actual.pagos || []), pago], ...(apartados ? { apartados } : {}) });
       hecho = true;
       toast(monto >= e.falta ? `${d.nombre}: pagado ✓` : `Abono de ${M.pesos(monto)} guardado`, 'ok');
       cerrar();
@@ -135,6 +204,7 @@ export async function vistaDeudaForm(el, id) {
     <label class="lbl" id="l-dia">Día del mes en que se paga<input class="campo" name="dia_pago" inputmode="numeric" value="${esc(d.dia_pago || '')}" placeholder="Ej. 5"></label>
     <label class="lbl" id="l-vence">Fecha límite<input class="campo" type="datetime-local" name="vence" value="${aInputFecha(d.vence)}"></label>
     ${previa ? '' : `<label class="check" id="l-ya"><input type="checkbox" name="ya_pagado"> Lo de este mes ya está pagado</label>`}
+    <label class="check"><input type="checkbox" name="meta_arreglos" ${d.meta_arreglos ? 'checked' : ''}> Mostrarme cuántos arreglos necesito para juntarla</label>
     <label class="lbl">Recordarme cuántos días antes<input class="campo" name="aviso_dias" inputmode="numeric" value="${esc(d.aviso_dias ?? 5)}"></label>
     <label class="lbl">¿A quién se le paga? (opcional)<input class="campo" name="acreedor" value="${esc(d.acreedor || '')}" placeholder="Ej. Don Jorge, Enel, Claro"></label>
     <label class="lbl">Notas (opcional)<textarea class="campo" name="notas" rows="2" placeholder="Número de cuenta, referencia de pago…">${esc(d.notas || '')}</textarea></label>
@@ -142,6 +212,7 @@ export async function vistaDeudaForm(el, id) {
     <div class="fotos" id="d-fotos">${fotos.map((f) => `<div class="foto" data-fid="${esc(f.id)}"><span class="cargando"></span><small>${esc(f.nota || (f.tipo === 'comprobante' ? 'Comprobante' : 'Factura'))}</small></div>`).join('')}</div>
     <label class="btn sec">${icono('camara')} Agregar foto de factura<input type="file" accept="image/*" multiple hidden id="d-in-fotos"></label>
     ${previa ? `<label class="check"><input type="checkbox" name="pausada" ${d.activa === false ? 'checked' : ''}> Pausada (ya no se paga, no recordar)</label>` : ''}
+    ${previa && (previa.apartados || []).length ? `<div class="tarjeta-plana"><h3>Dinero apartado</h3><ol class="historial">${[...previa.apartados].reverse().map((a) => `<li><b class="${a.monto < 0 ? 'sec' : 'naranja'}">${a.monto < 0 ? '−' : '+'} ${esc(M.pesos(Math.abs(a.monto)))}</b><small>${esc(a.nota || (a.monto < 0 ? 'Sacado' : 'Apartado'))} · ${esc(a.periodo === 'unica' ? '' : 'Mes ' + a.periodo + ' · ')}${esc(M.fecha(a.fecha))}</small></li>`).join('')}</ol></div>` : ''}
     ${previa && (previa.pagos || []).length ? `<div class="tarjeta-plana"><h3>Pagos</h3><ol class="historial">${[...previa.pagos].reverse().map((p) => `<li><b>${esc(M.pesos(p.monto))} · ${esc(p.metodo || '')}</b><small>${esc(p.periodo === 'unica' ? '' : 'Mes ' + p.periodo + ' · ')}${esc(M.fecha(p.fecha))}${p.autor ? ' · ' + esc(p.autor) : ''}</small></li>`).join('')}</ol></div>` : ''}
     <div class="fila-botones">${previa && e?.falta ? '<button type="button" class="btn sec" id="d-pagar">Registrar pago</button>' : ''}<button class="btn">${previa ? 'Guardar cambios' : 'Guardar'}</button></div>
     ${previa ? '<button type="button" class="btn sec peligro" id="d-borrar">Eliminar</button>' : ''}
@@ -183,7 +254,7 @@ export async function vistaDeudaForm(el, id) {
       nombre: f.nombre.value.trim(), categoria: $('#d-cat .on', el)?.dataset.v || 'Otro', monto, frecuencia,
       dia_pago: frecuencia === 'mensual' ? dia : null, vence: frecuencia === 'unica' ? vence : null,
       aviso_dias: Math.min(30, numero(f.aviso_dias.value)), acreedor: f.acreedor.value.trim(), notas: f.notas.value.trim(),
-      activa: !(f.pausada?.checked),
+      activa: !(f.pausada?.checked), meta_arreglos: !!f.meta_arreglos.checked,
     };
     if (!previa && frecuencia === 'mensual' && f.ya_pagado?.checked) {
       // empieza a contar desde el próximo mes
@@ -198,5 +269,5 @@ export async function vistaDeudaForm(el, id) {
 
 /** Deudas que hay que recordar (vencidas o dentro de sus días de aviso). */
 export async function deudasPorRecordar(ahora = N.ahora()) {
-  return (await N.lista('deudas')).map((d) => ({ d, e: estadoDeuda(d, ahora) })).filter(({ e }) => e.estado === 'vencida' || e.estado === 'pronto');
+  return (await N.lista('deudas')).map((d) => ({ d, e: progresoDeuda(d, ahora) })).filter(({ e }) => e.estado === 'vencida' || e.estado === 'pronto');
 }

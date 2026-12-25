@@ -331,3 +331,35 @@ export function filtrarHistorial(ordenes, { campo = 'entregado_en', desde = null
     return true;
   });
 }
+
+/**
+ * Todo lo hecho en el periodo: arreglos entregados y celulares vendidos (usados y nuevos de reventa),
+ * con lo cobrado, lo invertido y la ganancia. La ganancia solo suma lo que tiene costo anotado.
+ */
+export function loHecho({ ordenes = [], ventas = [], repuestos = [] }, desde, hasta) {
+  const en = (t) => t >= desde && t < hasta;
+  const arr = vivos(ordenes).filter((o) => o.estado === 'entregado' && en(o.entregado_en)).map((o) => ({ o, m: margenOrden(o, repuestos) }));
+  const arrCosto = arr.filter(({ o, m }) => (o.invertido != null && o.invertido !== '') || m.repuestos > 0);
+  const grupo = (l) => {
+    const conCosto = l.filter((v) => v.costo != null && v.costo !== '');
+    const vendido = l.reduce((s, v) => s + (Number(v.precio) || 0), 0);
+    const invertido = conCosto.reduce((s, v) => s + Number(v.costo), 0);
+    const ganancia = conCosto.reduce((s, v) => s + (Number(v.precio) || 0) - Number(v.costo), 0);
+    const base = conCosto.reduce((s, v) => s + (Number(v.precio) || 0), 0);
+    return { n: l.length, vendido, invertido, ganancia, sinCosto: l.length - conCosto.length, margen: base ? Math.round((ganancia / base) * 100) : null };
+  };
+  const vs = vivos(ventas).filter((v) => en(v.fecha)).sort((a, b) => b.fecha - a.fecha);
+  const nuevos = vs.filter((v) => v.tipo_equipo === 'nuevo');
+  const usados = vs.filter((v) => v.tipo_equipo !== 'nuevo');
+  const arreglos = {
+    n: arr.length, cobrado: arr.reduce((s, x) => s + (Number(x.o.monto) || 0), 0),
+    invertido: arrCosto.reduce((s, x) => s + x.m.invertido, 0), ganancia: arrCosto.reduce((s, x) => s + x.m.ganancia, 0),
+    sinCosto: arr.length - arrCosto.length,
+  };
+  const gu = grupo(usados), gn = grupo(nuevos);
+  return {
+    arreglos, usados: gu, nuevos: gn, ventas: vs,
+    ingreso: arreglos.cobrado + gu.vendido + gn.vendido,
+    ganancia: arreglos.ganancia + gu.ganancia + gn.ganancia,
+  };
+}

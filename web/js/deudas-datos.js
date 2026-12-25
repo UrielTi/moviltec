@@ -74,3 +74,57 @@ export function pagadoEntre(deudas, desde, hasta) {
   return deudas.filter((d) => !d.borrado).flatMap((d) => d.pagos || []).filter((p) => p.fecha >= desde && p.fecha < hasta)
     .reduce((s, p) => s + (Number(p.monto) || 0), 0);
 }
+
+// ---------- Progreso: dinero apartado para cada pago ----------
+/** Lo apartado (juntado) para un periodo. Puede bajar si se saca plata o se usa en el pago. */
+export const apartadoEn = (d, periodo) => Math.max(0, (d.apartados || []).filter((a) => a.periodo === periodo).reduce((s, a) => s + (Number(a.monto) || 0), 0));
+
+/**
+ * Cómo va el próximo pago: pagado + apartado contra el valor.
+ * `listo`: ya se juntó todo lo que falta (solo queda confirmar que se pagó).
+ */
+export function progresoDeuda(d, ahora = Date.now()) {
+  const e = estadoDeuda(d, ahora);
+  if (!e.falta) return { ...e, apartado: 0, porJuntar: 0, pct: 100, listo: false };
+  const monto = Number(d.monto) || 0;
+  const apartado = Math.min(apartadoEn(d, e.periodo), e.falta);
+  const porJuntar = e.falta - apartado;
+  return { ...e, apartado, porJuntar, listo: porJuntar <= 0,
+    pct: monto ? Math.round(((e.pagado + apartado) / monto) * 100) : 0,
+    pctPagado: monto ? Math.round((e.pagado / monto) * 100) : 0 };
+}
+
+// ---------- Cuántos arreglos hacen falta ----------
+/**
+ * Ganancia promedio por tipo de arreglo, de arreglos entregados con costo conocido.
+ * `arreglos`: [{ tipos: ['Pantalla rota'], ganancia }]. Devuelve del más frecuente al menos.
+ */
+export function gananciaPorTipo(arreglos) {
+  const m = new Map();
+  for (const a of arreglos) {
+    if (!(a.ganancia > 0)) continue;
+    const tipo = a.tipos?.[0] || 'Otro';
+    const x = m.get(tipo) || { tipo, veces: 0, suma: 0 };
+    x.veces++; x.suma += a.ganancia;
+    m.set(tipo, x);
+  }
+  const tipos = [...m.values()].map((x) => ({ tipo: x.tipo, veces: x.veces, ganancia: Math.round(x.suma / x.veces) }))
+    .sort((a, b) => b.veces - a.veces || b.ganancia - a.ganancia);
+  const todos = arreglos.filter((a) => a.ganancia > 0);
+  return { tipos, promedio: todos.length ? Math.round(todos.reduce((s, a) => s + a.ganancia, 0) / todos.length) : 0, base: todos.length };
+}
+
+/**
+ * Para juntar `monto`: cuántos arreglos de cada tipo (los 3 más comunes) o en promedio,
+ * y a qué ritmo hasta la fecha (`dias` que quedan).
+ */
+export function arreglosNecesarios(monto, ganancias, dias = null) {
+  if (!(monto > 0) || !ganancias.promedio) return null;
+  const n = Math.ceil(monto / ganancias.promedio);
+  return {
+    total: n,
+    porTipo: ganancias.tipos.slice(0, 3).map((t) => ({ tipo: t.tipo, n: Math.ceil(monto / t.ganancia), ganancia: t.ganancia })),
+    porDia: dias ? Math.round((n / Math.max(1, dias)) * 10) / 10 : null,
+    porSemana: dias ? Math.ceil((n / Math.max(1, dias)) * 7) : null,
+  };
+}

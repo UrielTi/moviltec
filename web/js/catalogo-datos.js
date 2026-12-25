@@ -11,7 +11,10 @@ export const ESTADOS_CAT = {
   reservado: 'Apartado por un cliente',
   vendido: 'Vendido',
 };
+/** Usado (llegó dañado o se compró a un cliente) o nuevo comprado a un proveedor para revender. */
+export const TIPOS = { usado: 'Usado / arreglado', nuevo: 'Nuevo para reventa' };
 export const OPCIONES = {
+  estado_compra: ['Nuevo sellado', 'Nuevo (caja abierta)', 'Usado como nuevo', 'Usado con detalles', 'Dañado'],
   pantalla: ['Original', 'Original cambiada', 'Genérica OLED', 'Genérica (incell / LCD)'],
   bateria: ['Original', 'Original cambiada', 'Genérica'],
   estetica: ['Como nuevo', 'Muy bueno', 'Bueno', 'Con detalles'],
@@ -27,7 +30,10 @@ export const esIphone = (e) => /apple|iphone/i.test(`${e.marca || ''} ${e.modelo
 export const tituloEquipo = (e) => [e.marca, e.modelo].filter(Boolean).join(' ') || 'Celular';
 export const subtituloEquipo = (e) => [e.almacenamiento, e.ram ? e.ram + ' RAM' : '', e.color].filter(Boolean).join(' · ');
 const n = (v) => Number(v) || 0;
-export const costoTotal = (e) => n(e.costo_compra) + n(e.costo_arreglo);
+/** Lo gastado en repuestos para el equipo: la lista si la hay, si no el valor suelto de antes. */
+export const costoRepuestos = (e) => (Array.isArray(e.repuestos_agregados) && e.repuestos_agregados.length
+  ? e.repuestos_agregados.reduce((s, r) => s + n(r.costo), 0) : n(e.costo_arreglo));
+export const costoTotal = (e) => n(e.costo_compra) + costoRepuestos(e);
 export function margen(e) {
   const costo = costoTotal(e), precio = n(e.precio);
   return { costo, ganancia: precio - costo, porcentaje: precio > 0 ? Math.round(((precio - costo) / precio) * 100) : null };
@@ -102,6 +108,7 @@ export function aVenta(e) {
     marca: e.marca || '', modelo: e.modelo || '', color: e.color || '', capacidad: e.almacenamiento || '', imei: e.imei || '',
     estado_equipo: [e.estetica, e.pantalla ? 'pantalla ' + e.pantalla.toLowerCase() : '', textoBateria(e) ? 'batería ' + textoBateria(e) : ''].filter(Boolean).join(', '),
     precio: n(e.precio), costo: costoTotal(e) || null,
+    tipo_equipo: e.tipo || 'usado', proveedor: e.proveedor || '', costo_compra: n(e.costo_compra) || null, costo_repuestos: costoRepuestos(e) || null,
     garantia_dias: e.garantia_dias ?? GARANTIA_DIAS,
     ficha: { ram: e.ram, procesador: e.procesador, sistema: e.sistema, pantalla: e.pantalla, bateria: textoBateria(e), estetica: e.estetica, accesorios: e.accesorios || [] },
   };
@@ -132,6 +139,7 @@ export function resumenCatalogo(lista) {
     reservados: vivos.filter((e) => e.estado === 'reservado').length,
     arreglando: vivos.filter((e) => e.estado === 'arreglando').length,
     vendidos: vivos.filter((e) => e.estado === 'vendido').length,
+    nuevos: sinVender.filter((e) => e.tipo === 'nuevo').length,
     valorVenta: enVenta.reduce((s, e) => s + n(e.precio), 0),
     invertido: sinVender.reduce((s, e) => s + costoTotal(e), 0),
     gananciaEsperada: enVenta.reduce((s, e) => s + margen(e).ganancia, 0),

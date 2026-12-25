@@ -499,3 +499,31 @@ button.stat, button.banda-dia { font: inherit; text-align: left; cursor: pointer
 .plan-deudas .stat { font-size: clamp(.95rem, 4.2vw, 1.3rem); }
 .consejo { margin: 6px 0 0; padding: 10px 12px; border-radius: 12px; background: #1d1a10; line-height: 1.45; }
 .tt.deuda .t-fila { align-items: baseline; }
+
+/* progreso de deudas */
+.progreso { display: flex; height: 8px; border-radius: 99px; background: var(--borde, #2a2a2a); overflow: hidden; margin: 6px 0 2px; }
+.progreso.grande { height: 12px; margin: 8px 0; }
+.progreso i { display: block; height: 100%; }
+.progreso .p-pagado { background: #22c55e; }
+.progreso .p-apartado { background: #f59e0b; }
+.tt-fila.chico { gap: 10px; flex-wrap: wrap; }
+.meta-arreglos { background: rgba(255,122,0,.08); border-radius: 8px; padding: 6px 8px; margin-top: 4px; }
+.ganado { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.ganado > div { display: flex; flex-direction: column; }
+.ganado small { color: var(--sec, #9a9a9a); font-size: .8rem; }
+.ganado .btn { margin-left: auto; }
+
+/* catálogo: compra y repuestos */
+.rep-fila { display: grid; grid-template-columns: 1fr 9rem auto; gap: 6px; align-items: center; }
+.rep-fila .chip-x { width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px solid var(--borde, #333); background: none; color: inherit; font-size: 1.2rem; }
+.caja-margen .datos { margin: 4px 0 0; }
+.estado.c-nuevo { background: #1d4ed8; color: #fff; }
+
+/* métricas: lo que se hizo */
+.tabla-hecho { width: 100%; border-collapse: collapse; font-size: .88rem; margin: 8px 0; }
+.tabla-hecho th, .tabla-hecho td { text-align: right; padding: 5px 4px; border-bottom: 1px solid var(--borde, #2a2a2a); }
+.tabla-hecho th:first-child, .tabla-hecho td:first-child { text-align: left; }
+.pagos .der { display: flex; flex-direction: column; align-items: flex-end; }
+.lo-hecho .stat { font-size: clamp(.95rem, 4.6vw, 1.35rem); }
+.tabla-hecho td:first-child { white-space: normal; min-width: 5.5rem; }
+.lo-hecho .stats { grid-template-columns: 1fr 1fr; }

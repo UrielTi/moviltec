@@ -250,3 +250,28 @@ test('un ingreso anulado no cuenta en el resumen ni en el cierre del día', () =
   assert.equal(tec[0].ingresos, 1);
   assert.equal(tec[0].cobrado, 30000);
 });
+
+test('lo hecho: arreglos, usados y nuevos de reventa con su ganancia', async () => {
+  const { loHecho } = await import('../../web/js/metricas.js');
+  const r = loHecho({
+    ordenes: [
+      { id: 'o1', estado: 'entregado', entregado_en: 50, monto: 200000, invertido: 80000 },
+      { id: 'o2', estado: 'entregado', entregado_en: 60, monto: 100000 },            // sin costo
+      { id: 'o3', estado: 'listo', monto: 90000, invertido: 1 },                        // no entregado
+    ],
+    repuestos: [{ orden_id: 'o2', costo: 30000, cantidad: 1, fecha: 55 }],
+    ventas: [
+      { id: 'v1', fecha: 40, precio: 1200000, costo: 900000, tipo_equipo: 'usado' },
+      { id: 'v2', fecha: 45, precio: 4500000, costo: 4000000, tipo_equipo: 'nuevo' },
+      { id: 'v3', fecha: 500, precio: 1, costo: 0 },                                    // fuera del periodo
+    ],
+  }, 0, 100);
+  assert.equal(r.arreglos.n, 2);
+  assert.equal(r.arreglos.cobrado, 300000);
+  assert.equal(r.usados.n, 1);
+  assert.equal(r.usados.ganancia, 300000);
+  assert.equal(r.usados.margen, 25);
+  assert.equal(r.nuevos.ganancia, 500000);
+  assert.equal(r.ingreso, 300000 + 1200000 + 4500000);
+  assert.equal(r.ganancia, r.arreglos.ganancia + 800000);
+});

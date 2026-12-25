@@ -51,3 +51,35 @@ test('plan de pago: total de los próximos 30 días y cuánto generar por día',
   assert.equal(p.items[1].porDia, Math.ceil(900000 / 12));   // 12 días hasta el 5 de enero
   assert.equal(pagadoEntre(deudas, f(2026, 12, 1), f(2027, 1, 1)), 900000);
 });
+
+test('progreso: lo apartado cuenta, y queda listo cuando se juntó todo', async () => {
+  const { progresoDeuda } = await import('../../web/js/deudas-datos.js');
+  const hoy = new Date(2026, 11, 10, 12).getTime();
+  const d = { monto: 900000, frecuencia: 'mensual', dia_pago: 20, desde: new Date(2026, 11, 1).getTime(),
+    pagos: [{ periodo: '2026-12', monto: 100000 }], apartados: [{ periodo: '2026-12', monto: 500000 }] };
+  let p = progresoDeuda(d, hoy);
+  assert.equal(p.apartado, 500000);
+  assert.equal(p.porJuntar, 300000);
+  assert.equal(p.pct, 67);
+  assert.equal(p.listo, false);
+  d.apartados.push({ periodo: '2026-12', monto: 400000 });
+  p = progresoDeuda(d, hoy);
+  assert.equal(p.apartado, 800000);   // nunca más de lo que falta
+  assert.equal(p.listo, true);
+});
+
+test('arreglos necesarios según la ganancia de cada tipo', async () => {
+  const { gananciaPorTipo, arreglosNecesarios } = await import('../../web/js/deudas-datos.js');
+  const g = gananciaPorTipo([
+    { tipos: ['Pantalla rota'], ganancia: 100000 }, { tipos: ['Pantalla rota'], ganancia: 80000 },
+    { tipos: ['Cambio de batería'], ganancia: 40000 }, { tipos: ['Otro'], ganancia: 0 },
+  ]);
+  assert.equal(g.tipos[0].tipo, 'Pantalla rota');
+  assert.equal(g.tipos[0].ganancia, 90000);
+  assert.equal(g.promedio, 73333);
+  const r = arreglosNecesarios(300000, g, 10);
+  assert.equal(r.total, 5);
+  assert.deepEqual(r.porTipo.map((t) => [t.tipo, t.n]), [['Pantalla rota', 4], ['Cambio de batería', 8]]);
+  assert.equal(r.porSemana, 4);
+  assert.equal(arreglosNecesarios(300000, { tipos: [], promedio: 0 }), null);
+});

@@ -6,7 +6,7 @@ import { $, $$, esc, toast, hoja, confirmar, tiempoRelativo, icono, numero } fro
 import { ESTADOS, ESTADOS_ABIERTOS, avisos, pesos, fecha, esListo } from './mensajes.js';
 import { resumen, periodo } from './metricas.js';
 import { vistaIngreso, vistaOrden, abrirMensajeria, entregar, ponerEstado } from './ordenes.js';
-import { margenOrden } from './metricas.js';
+import { margenOrden, loHecho } from './metricas.js';
 import { vistaDeudas, vistaDeudaForm, deudasPorRecordar } from './deudas.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
@@ -405,7 +405,7 @@ async function revisarHoraFaltante() {
     const k = 'deuda:' + d.id + ':' + e.periodo + ':' + hoyK;
     if (avisados.has(k)) continue;
     avisados.add(k);
-    const cuerpo = `${d.nombre}: ${e.estado === 'vencida' ? 'está vencida' : e.dias <= 0 ? 'se paga hoy' : `se paga en ${e.dias} ${e.dias === 1 ? 'día' : 'días'}`}. Falta ${pesos(e.falta)}.`;
+    const cuerpo = `${d.nombre}: ${e.estado === 'vencida' ? 'está vencida' : e.dias <= 0 ? 'se paga hoy' : `se paga en ${e.dias} ${e.dias === 1 ? 'día' : 'días'}`}. ${e.listo ? 'Ya tienes el dinero apartado: confirma en la app cuando la pagues.' : e.apartado ? `Llevas ${pesos(e.apartado)} apartados, faltan ${pesos(e.porJuntar)}.` : `Falta ${pesos(e.falta)}.`}`;
     try {
       const reg = 'Notification' in window && Notification.permission === 'granted' && await navigator.serviceWorker?.getRegistration();
       if (reg) await reg.showNotification('Deuda por pagar', { body: cuerpo, tag: 'deuda-' + d.id, data: { url: '#/deudas' } });
@@ -532,19 +532,32 @@ async function vistaAjustes() {
 let periodoMetricas = 'hoy';
 async function vistaMetricas() {
   titulo('Métricas');
-  const [ordenes, eventos, ventas] = await Promise.all([N.lista('ordenes'), N.lista('eventos'), N.lista('ventas')]);
+  const [ordenes, eventos, ventas, repuestos] = await Promise.all([N.lista('ordenes'), N.lista('eventos'), N.lista('ventas'), N.lista('repuestos')]);
   const PERIODOS = [['hoy', 'Hoy'], ['ayer', 'Ayer'], ['semana', 'Esta semana'], ['mes', 'Este mes']];
   const pintar = () => {
     const { desde, hasta } = periodo(periodoMetricas, N.ahora());
     const r = resumen({ ordenes, eventos, ventas }, desde, hasta);
     const maxD = Math.max(1, ...r.porDanio.map((d) => d.n));
     const maxM = Math.max(1, ...r.porMetodo.map((d) => d.n));
+    const h = loHecho({ ordenes, ventas, repuestos }, desde, hasta);
+    const filaG = (t, g, extra = '') => `<tr><td>${t}</td><td>${g.n}</td><td>${esc(pesos(g.vendido ?? g.cobrado))}</td><td>${esc(pesos(g.invertido))}</td><td class="${g.ganancia < 0 ? 'rojo' : 'verde'}"><b>${esc(pesos(g.ganancia))}</b>${extra}</td></tr>`;
     const barras = (lista, max, fmt) => lista.map((d) => `<li><div class="b-fila"><span>${esc(d.nombre)}</span><b>${esc(fmt(d.n))}</b></div><div class="b-pista"><div class="b-barra" style="width:${Math.max(4, Math.round((d.n / max) * 100))}%"></div></div></li>`).join('');
     $('#met').innerHTML = `
       <div class="stats">
         <div class="stat">${r.ingresados}<small>Ingresados</small></div>
         <div class="stat">${r.entregados}<small>Entregados</small></div>
         <div class="stat">${esc(pesos(r.cobrado))}<small>Cobrado</small></div>
+      </div>
+      <div class="tarjeta-plana lo-hecho">
+        <h3>Lo que se hizo</h3>
+        <div class="stats"><div class="stat">${esc(pesos(h.ingreso))}<small>Entró</small></div><div class="stat ok">${esc(pesos(h.ganancia))}<small>Ganancia</small></div></div>
+        <table class="tabla-hecho"><tr><th></th><th>#</th><th>Cobrado</th><th>Invertido</th><th>Ganancia</th></tr>
+          ${filaG('Arreglos', h.arreglos)}
+          ${filaG('Celulares usados', h.usados, h.usados.margen != null ? `<small> · ${h.usados.margen}%</small>` : '')}
+          ${filaG('Celulares nuevos', h.nuevos, h.nuevos.margen != null ? `<small> · ${h.nuevos.margen}%</small>` : '')}
+        </table>
+        ${h.arreglos.sinCosto + h.usados.sinCosto + h.nuevos.sinCosto ? `<p class="sec chico">${h.arreglos.sinCosto + h.usados.sinCosto + h.nuevos.sinCosto} sin costo anotado: no suman a la ganancia.</p>` : ''}
+        ${h.ventas.length ? `<h4>Celulares vendidos</h4><ul class="pagos">${h.ventas.map((v) => { const g = v.costo != null && v.costo !== '' ? (Number(v.precio) || 0) - Number(v.costo) : null; return `<li><a href="#/venta/${esc(v.id)}"><span><b>${esc([v.marca, v.modelo].filter(Boolean).join(' ') || 'Celular')}</b>${v.tipo_equipo === 'nuevo' ? ' <span class="estado c-nuevo">Nuevo</span>' : ''}<small>${esc(fecha(v.fecha))}${v.proveedor ? ' · comprado a ' + esc(v.proveedor) : ''}${v.costo ? ' · costó ' + esc(pesos(v.costo)) : ''}</small></span><span class="der"><b>${esc(pesos(v.precio))}</b>${g != null ? `<small class="${g < 0 ? 'rojo' : 'verde'}">gana ${esc(pesos(g))}</small>` : ''}</span></a></li>`; }).join('')}</ul>` : ''}
       </div>
       <div class="tarjeta-plana">
         <h3>Tipos de daño de los ingresados</h3>

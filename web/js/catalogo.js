@@ -17,10 +17,14 @@ export function pestanasVentas(activa) {
     .map(([k, t]) => `<a class="chip ${k === activa ? 'on' : ''}" href="#/ventas${k ? '/' + k : ''}">${t}</a>`).join('')}</nav>`;
 }
 
+/** Fotos del celular para mostrar (la factura de compra va aparte, solo para el taller). */
+const fotosEquipo = async (id) => (await N.fotosDe(id)).filter((f) => f.tipo !== 'factura_compra');
+const facturasCompra = async (id) => (await N.fotosDe(id)).filter((f) => f.tipo === 'factura_compra');
+
 /** Pone la primera foto de cada equipo en los `[data-portada]`. */
 function cargarPortadas(raiz) {
   for (const div of $$('[data-portada]', raiz)) {
-    N.fotosDe(div.dataset.portada).then(async (fs) => {
+    fotosEquipo(div.dataset.portada).then(async (fs) => {
       const f = fs.find((x) => x.id === div.dataset.principal) || fs[0];
       if (!f) { div.classList.add('sin-foto'); return; }
       const b = await N.imagen(f.id);
@@ -29,7 +33,7 @@ function cargarPortadas(raiz) {
   }
 }
 
-const insignia = (e) => `<span class="estado c-${esc(e.estado)}">${esc(C.ESTADOS_CAT[e.estado] || e.estado)}</span>`;
+const insignia = (e) => `<span class="estado c-${esc(e.estado)}">${esc(C.ESTADOS_CAT[e.estado] || e.estado)}</span>${e.tipo === 'nuevo' ? ' <span class="estado c-nuevo">Nuevo</span>' : ''}`;
 
 function tarjetaCatalogo(e) {
   const bat = e.bateria?.salud;
@@ -93,7 +97,8 @@ export async function vistaFichaCatalogo(el, id) {
   const e = await db.obtener('catalogo', id);
   if (!e || e.borrado) { titulo('Catálogo', true); el.innerHTML = '<div class="vacio">Este celular no está en el catálogo.</div>'; return; }
   titulo(e.numero ? `Catálogo ${e.numero}` : 'Celular', true);
-  const fotos = await N.fotosDe(id);
+  const fotos = await fotosEquipo(id);
+  const facturas = await facturasCompra(id);
   const mg = C.margen(e);
   const venta = e.venta_id ? await db.obtener('ventas', e.venta_id) : null;
   const finGar = venta ? C.garantiaHasta(venta.fecha, venta.garantia_dias) : null;
@@ -140,13 +145,17 @@ export async function vistaFichaCatalogo(el, id) {
       <div class="tarjeta-plana">
         <h3>${icono('pesos')} Números (solo para el taller)</h3>
         <dl class="datos">
+          ${e.proveedor ? `<dt>Se le compró a</dt><dd>${esc(e.proveedor)}${e.proveedor_contacto ? ' · ' + esc(e.proveedor_contacto) : ''}</dd>` : ''}
+          ${e.compra_fecha ? `<dt>Fecha de compra</dt><dd>${esc(M.fecha(e.compra_fecha, false))}</dd>` : ''}
+          ${e.estado_compra ? `<dt>Cómo estaba al comprarlo</dt><dd>${esc(e.estado_compra)}</dd>` : ''}
           <dt>Costo de compra</dt><dd>${esc(M.pesos(e.costo_compra))}</dd>
-          <dt>Costo del arreglo</dt><dd>${esc(M.pesos(e.costo_arreglo))}</dd>
-          <dt>Invertido en total</dt><dd>${esc(M.pesos(mg.costo))}</dd>
+          ${(e.repuestos_agregados || []).length ? e.repuestos_agregados.map((r) => `<dt class="sec">+ ${esc(r.nombre || 'Repuesto')}</dt><dd>${esc(M.pesos(r.costo))}</dd>`).join('') : `<dt>Repuestos / arreglo</dt><dd>${esc(M.pesos(e.costo_arreglo))}</dd>`}
+          <dt>Invertido en total</dt><dd><b>${esc(M.pesos(mg.costo))}</b></dd>
           <dt>Precio de venta</dt><dd>${esc(M.pesos(venta ? venta.precio : e.precio))}</dd>
           <dt>Ganancia</dt><dd class="${mg.ganancia < 0 ? 'rojo' : 'naranja'}">${esc(M.pesos((venta ? Number(venta.precio) || 0 : Number(e.precio) || 0) - mg.costo))}${mg.porcentaje != null ? ` · ${venta ? Math.round((((Number(venta.precio) || 0) - mg.costo) / (Number(venta.precio) || 1)) * 100) : mg.porcentaje}%` : ''}</dd>
         </dl>
       </div>
+      ${facturas.length ? `<div class="tarjeta-plana"><h3>Factura de compra</h3><div class="fotos">${facturas.map((x) => `<div class="foto" data-factura="${esc(x.id)}"><span class="cargando"></span></div>`).join('')}</div></div>` : ''}
       ${e.notas ? `<div class="tarjeta-plana"><h3>Notas</h3><p>${esc(e.notas)}</p></div>` : ''}
     </div>
     <div class="fila-botones">
@@ -163,6 +172,7 @@ export async function vistaFichaCatalogo(el, id) {
     if (u) { $('#g-grande', el).innerHTML = `<img src="${u}" alt="${esc(C.tituloEquipo(e))}">`; $('#g-grande', el).dataset.url = u; }
   };
   if (fotos.length) ver((fotos.find((f) => f.id === e.foto_principal) || fotos[0]).id);
+  for (const div of $$('[data-factura]', el)) N.imagen(div.dataset.factura).then((b) => { if (!b) return; const u = URL.createObjectURL(b); div.innerHTML = `<img src="${u}" alt="Factura">`; div.onclick = () => hoja(`<img class="foto-grande" src="${u}" alt=""><button class="btn sec" data-cerrar>Cerrar</button>`); });
   for (const b of $$('.g-mini', el)) {
     N.imagen(b.dataset.fid).then((bl) => { if (bl) { const u = URL.createObjectURL(bl); urls.set(b.dataset.fid, u); b.style.backgroundImage = `url("${u}")`; } });
     b.addEventListener('click', () => { $$('.g-mini', el).forEach((x) => x.classList.toggle('on', x === b)); ver(b.dataset.fid); });
@@ -200,12 +210,17 @@ export async function vistaCatalogoForm(el, id) {
   const previo = id ? await db.obtener('catalogo', id) : null;
   titulo(previo ? `Editar ${previo.numero || 'celular'}` : 'Agregar al catálogo', true);
   const e = previo || { estado: 'arreglando', garantia_dias: C.GARANTIA_DIAS, recibido_en: N.ahora(), origen: C.OPCIONES.origen[0], pruebas: [], accesorios: [], bateria: {} };
-  const fotosPrevias = previo ? await N.fotosDe(id) : [];
+  const fotosPrevias = previo ? await fotosEquipo(id) : [];
+  const facturasPrevias = previo ? await facturasCompra(id) : [];
+  const facturasNuevas = [];
   const nuevas = [];
   let principal = e.foto_principal || fotosPrevias[0]?.id || '';
   const c = (k, t, val, extra = '') => `<label class="lbl">${t}<input class="campo" name="${k}" value="${esc(val ?? '')}" ${extra}></label>`;
   el.innerHTML = `<form id="f-cat" class="pila" autocomplete="off" novalidate>
     <p class="aviso-obligatorio">Para ponerlo a la venta solo se necesita lo que tiene <b>*</b>: una foto, marca, modelo, almacenamiento y precio. Todo lo demás es opcional. Mientras está <b>En arreglo</b> basta con el modelo.</p>
+    <h2>¿Qué celular es?</h2>
+    <div class="chips" data-uno="tipo">${Object.entries(C.TIPOS).map(([k, t]) => `<button type="button" class="chip ${(e.tipo || 'usado') === k ? 'on' : ''}" data-v="${k}">${esc(t)}</button>`).join('')}</div>
+    <p class="sec chico" id="ayuda-tipo"></p>
     <h2>Fotos *</h2>
     <p class="sec chico">Mínimo una. La primera (o la que marques con ★) sale en el catálogo. Toma de frente, de espalda, los bordes y la pantalla encendida.</p>
     <div class="fotos" id="cat-fotos"></div>
@@ -236,16 +251,28 @@ export async function vistaCatalogoForm(el, id) {
     <button type="button" class="btn sec chico" id="todo-ok">Marcar todo como probado</button>
     <span class="sec chico">Se entrega con</span>${chipsVarios('accesorios', C.OPCIONES.accesorios, e.accesorios)}
 
+    <div id="sec-historia">
     <h2>Historia del equipo <small class="sec">(opcional)</small></h2>
     ${chipsUno('origen', C.OPCIONES.origen, e.origen)}
     <label class="lbl">Cuándo se recibió<input class="campo" type="date" name="recibido_en" value="${e.recibido_en ? soloFecha(e.recibido_en) : ''}"></label>
     <label class="lbl">Qué daño tenía cuando llegó<textarea class="campo" name="danio" rows="2" placeholder="Ej. pantalla rota y batería al 70 %">${esc(e.danio)}</textarea></label>
     <label class="lbl">Qué se le hizo<textarea class="campo" name="arreglo" rows="2" placeholder="Ej. cambio de pantalla OLED y batería nueva">${esc(e.arreglo)}</textarea></label>
+    </div>
+
+    <h2>La compra <small class="sec">(solo la ve el taller)</small></h2>
+    <div class="dos">${c('proveedor', '¿A quién se le compró?', e.proveedor, 'placeholder="Ej. Distribuidora Centro, Juan (cliente)"')}${c('proveedor_contacto', 'Teléfono o contacto (opcional)', e.proveedor_contacto, 'inputmode="tel"')}</div>
+    <div class="dos">${c('costo_compra', 'En cuánto se compró', e.costo_compra ?? '', 'inputmode="numeric" placeholder="$"')}<label class="lbl">Fecha de compra<input class="campo" type="date" name="compra_fecha" value="${e.compra_fecha ? soloFecha(e.compra_fecha) : ''}"></label></div>
+    <span class="sec chico">Cómo estaba cuando se compró</span>${chipsUno('estado_compra', C.OPCIONES.estado_compra, e.estado_compra)}
+    <div class="fotos" id="cat-facturas"></div>
+    <label class="btn sec chico">${icono('camara')} Foto de la factura de compra (opcional)<input type="file" accept="image/*" multiple hidden id="in-factura"></label>
+
+    <h3>Repuestos que se le pusieron</h3>
+    <div id="rep-lista" class="pila"></div>
+    <button type="button" class="btn sec chico" id="rep-mas">+ Agregar repuesto</button>
 
     <h2>Precio y garantía</h2>
-    <div class="dos">${c('costo_compra', 'Lo que costó (compra)', e.costo_compra ?? '', 'inputmode="numeric" placeholder="$"')}${c('costo_arreglo', 'Costo del arreglo (repuestos)', e.costo_arreglo ?? '', 'inputmode="numeric" placeholder="$"')}</div>
     ${c('precio', 'Precio de venta *', e.precio || '', 'inputmode="numeric" placeholder="$"')}
-    <p class="sec chico" id="cat-margen"></p>
+    <div class="caja-margen" id="cat-margen"></div>
     <span class="sec chico">Garantía</span>
     <div class="chips envolver" data-uno="garantia">${[[30, '1 mes'], [90, '3 meses'], [180, '6 meses']].map(([d, t]) => `<button type="button" class="chip ${Number(e.garantia_dias ?? 90) === d ? 'on' : ''}" data-v="${d}">${t}</button>`).join('')}</div>
 
@@ -287,22 +314,52 @@ export async function vistaCatalogoForm(el, id) {
     if (ch.parentElement.dataset.uno) {
       const ya = ch.classList.contains('on');
       $$('.chip', ch.parentElement).forEach((x) => x.classList.remove('on'));
-      if (!ya || ['garantia', 'estado', 'origen'].includes(ch.parentElement.dataset.uno)) ch.classList.add('on');   // tocar de nuevo desmarca
+      if (!ya || ['garantia', 'estado', 'origen', 'tipo'].includes(ch.parentElement.dataset.uno)) ch.classList.add('on');   // tocar de nuevo desmarca
     } else ch.classList.toggle('on');
     margenTxt();
   });
   $('#todo-ok', el).addEventListener('click', () => $$('[data-varios="pruebas"] .chip', el).forEach((x) => x.classList.add('on')));
   const uno = (g) => $(`[data-uno="${g}"] .chip.on`, el)?.dataset.v || '';
   const varios = (g) => $$(`[data-varios="${g}"] .chip.on`, el).map((x) => x.dataset.v);
-  const margenTxt = () => {
-    const m = C.margen({ costo_compra: numero(f.costo_compra.value), costo_arreglo: numero(f.costo_arreglo.value), precio: numero(f.precio.value) });
-    $('#cat-margen', el).textContent = numero(f.precio.value) ? `Invertido ${M.pesos(m.costo)} · ganancia ${M.pesos(m.ganancia)}${m.porcentaje != null ? ` (${m.porcentaje} %)` : ''}` : '';
+  // repuestos que se le pusieron (cada uno con su costo)
+  const filaRep = (r = {}) => `<div class="rep-fila"><input class="campo" data-r="nombre" value="${esc(r.nombre || '')}" placeholder="Ej. Pantalla OLED, batería"><input class="campo" data-r="costo" inputmode="numeric" value="${r.costo ? M.pesos(r.costo) : ''}" placeholder="$"><button type="button" class="chip-x" aria-label="Quitar">×</button></div>`;
+  const iniciales = (e.repuestos_agregados || []).length ? e.repuestos_agregados : (Number(e.costo_arreglo) ? [{ nombre: 'Arreglo', costo: e.costo_arreglo }] : []);
+  $('#rep-lista', el).innerHTML = iniciales.map(filaRep).join('');
+  $('#rep-mas', el).addEventListener('click', () => { $('#rep-lista', el).insertAdjacentHTML('beforeend', filaRep()); $('#rep-lista .rep-fila:last-child input', el).focus(); });
+  $('#rep-lista', el).addEventListener('click', (ev) => { if (ev.target.closest('.chip-x')) { ev.target.closest('.rep-fila').remove(); margenTxt(); } });
+  $('#rep-lista', el).addEventListener('input', () => margenTxt());
+  $('#rep-lista', el).addEventListener('focusout', (ev) => { if (ev.target.dataset.r === 'costo' && ev.target.value) ev.target.value = M.pesos(numero(ev.target.value)); });
+  const repuestosForm = () => $$('#rep-lista .rep-fila', el).map((d) => ({ nombre: $('[data-r="nombre"]', d).value.trim(), costo: numero($('[data-r="costo"]', d).value) || 0 })).filter((r) => r.nombre || r.costo);
+  // factura de compra
+  const pintarFacturas = async () => {
+    const items = [...facturasPrevias.map((x) => ({ id: x.id })), ...facturasNuevas.map((b) => ({ blob: b }))];
+    $('#cat-facturas', el).innerHTML = '';
+    for (const x of items) { const b = x.blob || (await N.imagen(x.id)); if (b) $('#cat-facturas', el).insertAdjacentHTML('beforeend', `<div class="foto"><img src="${URL.createObjectURL(b)}" alt=""><small>Factura</small></div>`); }
   };
-  for (const k of ['costo_compra', 'costo_arreglo', 'precio']) {
+  pintarFacturas();
+  $('#in-factura', el).addEventListener('change', async (ev) => { for (const a of ev.target.files) facturasNuevas.push(await comprimir(a)); ev.target.value = ''; pintarFacturas(); });
+  const pintarTipo = () => {
+    const nuevo = uno('tipo') === 'nuevo';
+    $('#sec-historia', el).hidden = nuevo;
+    $('#ayuda-tipo', el).textContent = nuevo ? 'Celular nuevo comprado a un proveedor para revenderlo. Anota a quién se le compró, en cuánto, y la factura.' : 'Celular usado: llegó dañado y se arregló, o se le compró a un cliente.';
+  };
+  el.addEventListener('click', (ev) => { if (ev.target.closest('[data-uno="tipo"]')) pintarTipo(); });
+  const margenTxt = () => {
+    const reps = repuestosForm();
+    const m = C.margen({ costo_compra: numero(f.costo_compra.value), repuestos_agregados: reps, precio: numero(f.precio.value) });
+    const compra = numero(f.costo_compra.value), enRep = reps.reduce((s, r) => s + r.costo, 0);
+    $('#cat-margen', el).innerHTML = (compra || enRep || numero(f.precio.value)) ? `<dl class="datos">
+      <dt>Compra</dt><dd>${M.pesos(compra)}</dd>
+      <dt>Repuestos</dt><dd>${M.pesos(enRep)}</dd>
+      <dt>Invertido</dt><dd><b>${M.pesos(m.costo)}</b></dd>
+      ${numero(f.precio.value) ? `<dt>Precio de venta</dt><dd>${M.pesos(numero(f.precio.value))}</dd><dt>Ganancia</dt><dd class="${m.ganancia < 0 ? 'rojo' : 'verde'}"><b>${M.pesos(m.ganancia)}</b>${m.porcentaje != null ? ` · margen ${m.porcentaje} %` : ''}</dd>` : ''}
+    </dl>` : '';
+  };
+  for (const k of ['costo_compra', 'precio']) {
     f[k].addEventListener('input', margenTxt);
     f[k].addEventListener('blur', () => { if (f[k].value) f[k].value = M.pesos(numero(f[k].value)); });
   }
-  margenTxt();
+  margenTxt(); pintarTipo();
   const ayudaBat = () => { $('#ayuda-bat', el).textContent = C.esIphone({ marca: f.marca.value, modelo: f.modelo.value }) ? 'En iPhone: Ajustes › Batería › Estado y carga (salud y ciclos).' : 'En Android: anota la salud si el equipo la muestra.'; };
   f.marca.addEventListener('input', ayudaBat); f.modelo.addEventListener('input', ayudaBat);
   $('#cat-cancelar', el).addEventListener('click', () => history.back());
@@ -329,7 +386,11 @@ export async function vistaCatalogoForm(el, id) {
       estetica: uno('estetica'), detalles_esteticos: f.detalles_esteticos.value.trim(),
       pruebas: varios('pruebas'), accesorios: varios('accesorios'),
       origen: uno('origen'), recibido_en: deSoloFecha(f.recibido_en.value), danio: f.danio.value.trim(), arreglo: f.arreglo.value.trim(),
-      costo_compra: num('costo_compra'), costo_arreglo: num('costo_arreglo'), precio: num('precio'),
+      tipo: uno('tipo') || 'usado',
+      proveedor: f.proveedor.value.trim(), proveedor_contacto: f.proveedor_contacto.value.trim(),
+      compra_fecha: deSoloFecha(f.compra_fecha.value), estado_compra: uno('estado_compra'),
+      repuestos_agregados: repuestosForm(),
+      costo_compra: num('costo_compra'), costo_arreglo: repuestosForm().reduce((s, r) => s + r.costo, 0) || null, precio: num('precio'),
       garantia_dias: Number(uno('garantia')) || C.GARANTIA_DIAS,
       estado: estadoElegido,
       notas: f.notas.value.trim(),
@@ -342,6 +403,7 @@ export async function vistaCatalogoForm(el, id) {
     const g = await N.guardar('catalogo', datos);
     const ids = new Map();
     for (const [i, b] of nuevas.entries()) ids.set('n' + i, (await N.guardarImagen(b, { tabla: 'catalogo', id: g.id }, 'catalogo')).id);
+    for (const b of facturasNuevas) await N.guardarImagen(b, { tabla: 'catalogo', id: g.id }, 'factura_compra', 'Factura de compra');
     const fp = ids.get(principal) || (fotosPrevias.some((x) => x.id === principal) ? principal : '') || ids.get('n0') || fotosPrevias[0]?.id || '';
     if (fp !== g.foto_principal) await N.guardar('catalogo', { ...(await db.obtener('catalogo', g.id)), foto_principal: fp });
     toast(previo ? 'Ficha actualizada' : 'Celular agregado al catálogo', 'ok');

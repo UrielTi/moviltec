@@ -40,7 +40,7 @@ export async function vistaVentaForm(el, id) {
   const equipo = equipoId ? await db.obtener('catalogo', equipoId) : null;
   if (equipo?.estado === 'vendido') { toast('Este celular ya se vendió', 'error'); location.replace('#/catalogo/' + equipo.id); return; }
   if (equipo) {
-    const falta = C.faltaParaVender(equipo, (await N.fotosDe(equipo.id)).length);
+    const falta = C.faltaParaVender(equipo, (await N.fotosDe(equipo.id)).filter((x) => x.tipo !== 'factura_compra').length);
     if (falta.length) { toast(C.textoFalta(falta), 'error'); location.replace(`#/catalogo/${equipo.id}/editar`); return; }
   }
   const condiciones = 'Garantía por defectos de funcionamiento. No cubre golpes, pantalla rota, humedad, equipos abiertos por terceros ni bloqueos por cuentas del comprador.';
@@ -97,7 +97,7 @@ export async function vistaVentaForm(el, id) {
     if (!numero(f.precio)) return toast('Escribe el precio', 'error');
     const datos = {
       ...(previa || {}),
-      ...(equipo ? { catalogo_id: v.catalogo_id, catalogo_numero: v.catalogo_numero, ficha: v.ficha } : {}),
+      ...(equipo ? { catalogo_id: v.catalogo_id, catalogo_numero: v.catalogo_numero, ficha: v.ficha, tipo_equipo: v.tipo_equipo, proveedor: v.proveedor, costo_compra: v.costo_compra, costo_repuestos: v.costo_repuestos } : {}),
       marca: f.marca.trim(), modelo: f.modelo.trim(), color: f.color.trim(), capacidad: f.capacidad.trim(), imei: f.imei.trim(),
       estado_equipo: f.estado_equipo.trim(), precio: numero(f.precio), costo: f.costo ? numero(f.costo) : null,
       garantia_dias: numero(f.garantia_dias), garantia_condiciones: f.garantia_condiciones.trim(),

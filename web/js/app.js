@@ -184,16 +184,25 @@ const CIFRAS = new Map();
 const quieto = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function animarCifras(raiz = document) {
   $$('.stat', raiz).forEach((el, i) => {
+    if (el.dataset.cifra != null) return;   // ya se leyó (o se está animando): no se vuelve a tomar a medio camino
     const nodo = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
     const m = nodo?.textContent.trim().match(/^([−-]?\$?)([\d.]+)$/);
-    const clave = location.hash + ':' + i;
     if (!m) return;
-    const fin = Number(m[2].replace(/\./g, '')), signo = m[1], desde = CIFRAS.get(clave) ?? 0;
+    const fin = Number(m[2].replace(/\./g, '')), signo = m[1], clave = location.hash + ':' + i, desde = CIFRAS.get(clave) ?? 0;
+    el.dataset.cifra = fin;
     CIFRAS.set(clave, fin);
     if (desde === fin || quieto() || !Number.isFinite(fin) || fin > 1e10) return;
+    const final = nodo.textContent;           // el texto exacto con el que debe terminar
     const t0 = performance.now(), dur = 650, fmt = (n) => signo + Math.round(n).toLocaleString('es-CO');
-    const paso = (t) => { if (!nodo.isConnected) return; const k = Math.min(1, (t - t0) / dur); nodo.textContent = fmt(desde + (fin - desde) * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(paso); };
+    const paso = (t) => {
+      if (!nodo.isConnected) return;
+      const k = Math.min(1, (t - t0) / dur);
+      nodo.textContent = k < 1 ? fmt(desde + (fin - desde) * (1 - (1 - k) ** 3)) : final;
+      if (k < 1) requestAnimationFrame(paso);
+    };
     requestAnimationFrame(paso);
+    // si el celular pausa la animación (pantalla apagada, otra app), igual queda el valor exacto
+    setTimeout(() => { if (nodo.isConnected) nodo.textContent = final; }, dur + 400);
   });
 }
 // cuando una pantalla pinta recuadros de cifras, que cuenten

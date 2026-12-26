@@ -944,12 +944,13 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
       ${tel || cat ? `<div class="fila-botones">
         ${plat === 'otro' ? `<button class="btn wa" data-wa="auto">${icono('wa')} WhatsApp</button>`
         : `<button class="btn wa" data-wa="personal">${icono('wa')} WhatsApp</button><button class="btn wa sec" data-wa="business">${icono('wa')} Business</button>`}
-      </div>` : '<p class="sec chico">El cliente no tiene WhatsApp registrado.</p>'}
+      </div>
+      ${tel ? `<p class="sec chico">Al tocar WhatsApp el mensaje queda copiado. Si WhatsApp dice que no pudo consultar el número, busca el chat del cliente y pega el mensaje. <button class="btn sec chico" id="m-num" type="button">Copiar número</button></p>` : ''}` : '<p class="sec chico">El cliente no tiene WhatsApp registrado.</p>'}
       ${puedeArchivos ? `<button class="btn sec" id="m-share">${icono('compartir')} <span id="m-share-txt"></span></button>` : ''}
       ${correo ? `<button class="btn sec" id="m-mail">${icono('correo')} Enviar por correo</button>` : ''}
       <button class="btn sec chico" id="m-copiar">Copiar texto</button>
     </div>
-    ${plat === 'ios' ? '<p class="sec chico">En iPhone, “Business” abre el enlace wa.me: si tienes las dos apps, iOS elige cuál abrir. Para escoger con seguridad usa “Compartir”.</p>' : ''}`);
+    ${plat === 'ios' ? '<p class="sec chico">En iPhone y iPad, “Business” abre el enlace wa.me: si tienes las dos apps, iOS elige cuál abrir.</p>' : ''}`);
   const txt = $('#m-txt', h);
   txt.value = generar(plantilla);
   $('#m-pl', h)?.addEventListener('change', (e) => { plantilla = e.target.value; txt.value = generar(plantilla); });
@@ -985,6 +986,9 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
       texto: M.textoMensaje(plantilla, [canal]), fecha: N.ahora(), autor: N.estado.dispositivo?.nombre,
     });
   };
+  const copiarCallado = async (t) => {
+    try { await navigator.clipboard.writeText(t); return true; } catch { return false; }
+  };
   const abrir = (url) => {
     const a = document.createElement('a');
     a.href = url;
@@ -994,9 +998,15 @@ export async function abrirMensajeria({ tipo, registro, plantilla, texto = '', f
   h.addEventListener('click', async (e) => {
     const w = e.target.closest('[data-wa]');
     if (w) {
-      await db.ponerMeta('wa_variante', w.dataset.wa);
+      // Sin ningún await antes de abrir: Safari (iPhone/iPad) bloquea el enlace si se espera algo
+      // después del toque, y el botón parece no hacer nada.
+      copiarCallado(txt.value);   // si WhatsApp no encuentra el número, se busca el chat y se pega
       abrir(M.enlaceWhatsApp(tel, txt.value, w.dataset.wa, plat));
+      db.ponerMeta('wa_variante', w.dataset.wa);
       registrar(w.dataset.wa === 'business' ? 'WhatsApp Business' : 'WhatsApp');
+    }
+    if (e.target.closest('#m-num')) {
+      copiarCallado('+' + M.telefonoInternacional(tel)).then((ok) => toast(ok ? 'Número copiado' : 'No se pudo copiar', ok ? 'ok' : 'error'));
     }
   });
   $('#m-mail', h)?.addEventListener('click', () => { abrir(M.enlaceCorreo(correo, asunto(plantilla), txt.value)); registrar('correo'); });

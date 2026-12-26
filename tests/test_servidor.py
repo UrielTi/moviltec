@@ -447,6 +447,38 @@ class PruebasDatos(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_traslado_a_direccion_segura_y_pendientes(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            base = Base(tmp / "x.db")
+            em = base.emparejar(None, "Andrew", local=True)
+            andrew = base.autenticar(em["token"])
+            pc = base.autenticar(base.emparejar(None, "PC", local=True)["token"])
+            # Andrew avisa que le queda 1 ingreso por subir: el PC se lo muestra a los demás
+            base.sincronizar(andrew, 0, [], pendientes={"ingresos": 1, "total": 3})
+            yo = [d for d in base.equipo() if d["id"] == andrew["id"]][0]
+            self.assertEqual((yo["pend_ingresos"], yo["pend_total"]), (1, 3))
+            base.sincronizar(andrew, 0, [], pendientes={"ingresos": "x", "total": -5})
+            yo = [d for d in base.equipo() if d["id"] == andrew["id"]][0]
+            self.assertEqual((yo["pend_ingresos"], yo["pend_total"]), (0, 0))
+            # pasa a la dirección nueva: mismo celular, token nuevo, el viejo deja de servir
+            codigo = base.crear_traslado(andrew["id"], {"contadores": {"contador_orden": 7}})
+            r = base.usar_traslado(codigo)
+            self.assertEqual(r["dispositivo"]["id"], andrew["id"])
+            self.assertEqual(r["dispositivo"]["letra"], andrew["letra"])
+            self.assertEqual(r["datos"]["contadores"]["contador_orden"], 7)
+            self.assertIsNone(base.autenticar(em["token"]))
+            self.assertEqual(base.autenticar(r["token"])["id"], andrew["id"])
+            with self.assertRaises(ErrorDatos):   # un solo uso
+                base.usar_traslado(codigo)
+            with self.assertRaises(ErrorDatos):
+                base.usar_traslado("inventado")
+            self.assertIsNotNone(pc)
+            base.cerrar()
+            Base(tmp / "x.db").cerrar()   # abrir otra vez una base ya migrada no falla
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_deudas_privadas_y_cambio_de_celular(self):
         tmp = Path(tempfile.mkdtemp())
         try:

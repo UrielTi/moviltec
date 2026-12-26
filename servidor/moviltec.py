@@ -32,7 +32,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.7.6"
+VERSION = "1.7.7"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -277,6 +277,8 @@ def crear_manejador(est: Estado):
                                        {"Content-Disposition": 'attachment; filename="moviltec-ca.crt"'})
                 if p == "/instalar":
                     return self._estatico("/instalar.html")
+                if p == "/api/info":   # sin token: la app abierta por http pregunta si ya hay dirección segura
+                    return self._json(200, {"https": bool(est.https), "direcciones": est.direcciones(), "version": VERSION})
                 if p == "/api/ping":
                     disp = self._dispositivo()
                     return self._json(200 if disp else 401, {"ok": bool(disp), "hora_servidor": int(time.time() * 1000),
@@ -343,13 +345,24 @@ def crear_manejador(est: Estado):
                         return self._json(403, {"error": "Solo desde el PC"})
                     est.base.revocar(p.rsplit("/", 1)[-1])
                     return self._json(200, {"ok": True})
+                if p == "/api/traslado":
+                    disp = self._dispositivo()
+                    if not disp:
+                        return self._json(401, {"error": "Dispositivo no emparejado o revocado"})
+                    d = self._cuerpo_json()
+                    datos = {"contadores": {k: int(v) for k, v in (d.get("contadores") or {}).items()
+                                            if str(k).startswith("contador_") and str(v).isdigit()}}
+                    return self._json(200, {"codigo": est.base.crear_traslado(disp["id"], datos)})
+                if p == "/api/traslado/usar":
+                    d = self._cuerpo_json()
+                    return self._json(200, est.base.usar_traslado(d.get("codigo")))
                 if p == "/api/sync":
                     disp = self._dispositivo()
                     if not disp:
                         return self._json(401, {"error": "Dispositivo no emparejado o revocado"})
                     d = self._cuerpo_json()
                     r = est.base.sincronizar(disp, int(d.get("desde") or 0), d.get("cambios") or [],
-                                             self.client_address[0])
+                                             self.client_address[0], d.get("pendientes"))
                     r["direcciones"] = est.direcciones()
                     r["equipo"] = est.base.equipo()
                     r["version"] = VERSION

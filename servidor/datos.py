@@ -202,6 +202,16 @@ class Base:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.executescript(ESQUEMA)
+        self._migrar()
+
+    def _migrar(self):
+        """Columnas y tablas que llegaron después: se agregan sin tocar lo que ya hay."""
+        cols = {r[1] for r in self.con.execute("PRAGMA table_info(dispositivos)")}
+        for c in ("pend_ingresos", "pend_total"):
+            if c not in cols:
+                self.con.execute(f"ALTER TABLE dispositivos ADD COLUMN {c} INTEGER NOT NULL DEFAULT 0")
+        self.con.execute("CREATE TABLE IF NOT EXISTS traslados(codigo TEXT PRIMARY KEY, dispositivo TEXT NOT NULL, "
+                         "datos TEXT NOT NULL, expira INTEGER NOT NULL, usado INTEGER NOT NULL DEFAULT 0)")
 
     def cerrar(self):
         self.con.close()
@@ -233,6 +243,30 @@ class Base:
                 (disp_id, letra, nombre, hash_token(token), ahora_ms()))
         return {"dispositivo": {"id": disp_id, "letra": letra, "nombre": nombre}, "token": token}
 
+    def crear_traslado(self, disp_id: str, datos: dict) -> str:
+        """Código de un solo uso para que el mismo celular siga en la dirección segura (https)."""
+        codigo = secrets.token_urlsafe(12)
+        with self._lock:
+            self.con.execute("INSERT INTO traslados(codigo,dispositivo,datos,expira) VALUES(?,?,?,?)",
+                             (codigo, disp_id, json.dumps(datos or {}), int(time.time()) + 900))
+        return codigo
+
+    def usar_traslado(self, codigo: str) -> dict:
+        """Canjea el código: el mismo dispositivo (letra, nombre, numeración) con un token nuevo."""
+        with self._lock:
+            fila = self.con.execute("SELECT * FROM traslados WHERE codigo=?", (str(codigo or ""),)).fetchone()
+            if not fila or fila["usado"] or fila["expira"] < time.time():
+                raise ErrorDatos("El enlace para pasarte ya se usó o venció. Ábrelo otra vez desde la dirección vieja.")
+            d = self.con.execute("SELECT * FROM dispositivos WHERE id=? AND revocado=0", (fila["dispositivo"],)).fetchone()
+            if not d:
+                raise ErrorDatos("Este celular fue desconectado del PC. Empareja de nuevo.")
+            token = secrets.token_urlsafe(32)
+            self.con.execute("UPDATE traslados SET usado=1 WHERE codigo=?", (fila["codigo"],))
+            # el token viejo deja de servir: así nada nuevo se queda guardado en la dirección vieja
+            self.con.execute("UPDATE dispositivos SET token_hash=? WHERE id=?", (hash_token(token), d["id"]))
+        return {"dispositivo": {"id": d["id"], "letra": d["letra"], "nombre": d["nombre"]}, "token": token,
+                "datos": json.loads(fila["datos"])}
+
     def autenticar(self, token: str | None) -> dict | None:
         if not token:
             return None
@@ -261,7 +295,8 @@ class Base:
             return "taller"
         return [{"id": r["id"], "letra": r["letra"], "nombre": r["nombre"], "creado": r["creado"],
                  "ultimo_sync": r["ultimo_sync"], "red": red(r["ultima_ip"]),
-                 "revocado": bool(r["revocado"]), "total_subidos": r["total_subidos"]}
+                 "revocado": bool(r["revocado"]), "total_subidos": r["total_subidos"],
+                 "pend_ingresos": r["pend_ingresos"], "pend_total": r["pend_total"]}
                 for r in self.con.execute("SELECT * FROM dispositivos ORDER BY creado")]
 
     # ---------- sincronización ----------
@@ -301,7 +336,7 @@ class Base:
             (tabla, rid, json.dumps(datos, ensure_ascii=False, separators=(",", ":")), act, por, borrado, seq))
         return "nuevo" if not ex else "actualizado"
 
-    def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "") -> dict:
+    def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "", pendientes: dict | None = None) -> dict:
         ahora = ahora_ms()
         resultado = {"nuevo": 0, "actualizado": 0, "ignorado": 0}
         rechazados = []
@@ -343,6 +378,14 @@ class Base:
             self.con.execute(
                 "UPDATE dispositivos SET ultimo_sync=?, ultima_ip=?, total_subidos=total_subidos+? WHERE id=?",
                 (ahora, ip, aplicados, disp["id"]))
+            if isinstance(pendientes, dict):   # lo que ese celular todavía tiene sin subir (para que los demás lo vean)
+                def num(k):
+                    try:
+                        return max(0, min(100000, int(pendientes.get(k) or 0)))
+                    except (TypeError, ValueError):
+                        return 0
+                self.con.execute("UPDATE dispositivos SET pend_ingresos=?, pend_total=? WHERE id=?",
+                                 (num("ingresos"), num("total"), disp["id"]))
             if aplicados or rechazados:
                 self.con.execute(
                     "INSERT INTO sync_log(dispositivo,fecha,enviados,aplicados,descargados,detalle) VALUES(?,?,?,?,?,?)",

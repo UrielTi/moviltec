@@ -144,6 +144,50 @@ export async function emparejar(codigo, nombre, local = false) {
   return d.dispositivo;
 }
 
+/** Lo que dice el PC de sí mismo, sin token (sirve para saber si ya hay dirección segura). */
+export async function infoServidor() {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000);
+  try { const r = await fetch('/api/info', { cache: 'no-store', signal: ctl.signal }); return r.ok ? await r.json() : null; } catch { return null; } finally { clearTimeout(t); }
+}
+
+const CONTADORES = ['contador_orden', 'contador_venta', 'contador_catalogo'];
+/**
+ * Pasa este celular a otra dirección del PC (de http://…:8780 a https://…:8781) sin perder nada:
+ * primero sube todo, luego el PC da un código de un solo uso con la numeración de este celular.
+ */
+export async function prepararTraslado() {
+  await sincronizar();
+  if (!estado.enLinea) throw new Error('No hay conexión con el PC. Conéctate al Wi-Fi del taller y vuelve a intentar.');
+  if (await contarPendientes()) throw new Error('Todavía hay cambios subiendo. Espera unos segundos y vuelve a intentar.');
+  const contadores = {};
+  for (const k of CONTADORES) contadores[k] = await db.meta(k, 0);
+  const r = await pedir('/api/traslado', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contadores }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'El PC no respondió');
+  return d.codigo;
+}
+/** La dirección vieja queda marcada: ya no se trabaja ahí. */
+export const marcarTrasladado = (url) => db.ponerMeta('trasladado', url);
+export const trasladado = () => db.meta('trasladado', '');
+
+/** En la dirección nueva: canjea el código y sigue siendo el mismo celular (letra, nombre y numeración). */
+export async function usarTraslado(codigo) {
+  const r = await fetch('/api/traslado/usar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'No se pudo pasar este celular');
+  await db.ponerMeta('dispositivo', { dispositivo: d.dispositivo, token: d.token, servidor: location.origin });
+  await db.ponerMeta('desde', 0);
+  await db.ponerMeta('servidor_bueno', location.origin);
+  for (const k of CONTADORES) {
+    const v = Number(d.datos?.contadores?.[k]) || 0;
+    if (v > (await db.meta(k, 0))) await db.ponerMeta(k, v);
+  }
+  estado.dispositivo = d.dispositivo; estado.token = d.token; estado.servidor = location.origin;
+  avisar({ tipo: 'emparejado' });
+  await sincronizar();
+  return d.dispositivo;
+}
+
 export async function olvidarEmparejamiento() {
   await db.ponerMeta('dispositivo', null);
   estado.dispositivo = null; estado.token = null;
@@ -194,6 +238,7 @@ export async function sincronizar() {
   estado.sincronizando = true; estado.error = '';
   avisar({ tipo: 'sync' });
   let subidos = 0, bajados = 0;
+  const llegaron = [];
   try {
     if (!estado.enLinea) await elegirServidor();
     await subirArchivos();
@@ -204,9 +249,19 @@ export async function sincronizar() {
         for (const r of await db.todos(t)) if (r._sucio && enviados.length < 300) enviados.push(aCambio(t, r));
       }
       const antes = Date.now();
+      // lo que queda en este celular después de este envío: el PC se lo muestra a los demás ("subiendo…")
+      const enviadosIds = new Set(enviados.map((c) => c.tabla + '/' + c.id));
+      const pendientes = { ingresos: 0, total: (await db.todos('archivos')).filter((a) => !a.subido).length };
+      for (const t of TABLAS) {
+        for (const x of await db.todos(t)) {
+          if (!x._sucio || enviadosIds.has(t + '/' + x.id)) continue;
+          pendientes.total++;
+          if (t === 'ordenes' && !x._subido) pendientes.ingresos++;
+        }
+      }
       const r = await pedir('/api/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ desde, cambios: enviados }),
+        body: JSON.stringify({ desde, cambios: enviados, pendientes }),
       }, 30000);
       if (r.status === 401) throw new Error('no-autorizado');
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Error del PC');
@@ -230,6 +285,8 @@ export async function sincronizar() {
           const local = await db.obtener(t, c.id);
           if (decidirEntrante(local, c) === 'aplicar') {
             if (!local || local.actualizado !== c.actualizado || local.por !== c.por) bajados++;
+            // un ingreso nuevo que hizo otro celular: se avisa y se resalta en Inicio
+            if (t === 'ordenes' && !local && !c.borrado && c.por !== estado.dispositivo?.id && desde > 0) llegaron.push({ ...c.datos, id: c.id });
             aplicar.push({ ...aLocal(c), _subido: 1 });
           }
         }
@@ -253,7 +310,7 @@ export async function sincronizar() {
   } finally {
     estado.sincronizando = false;
     await contarPendientes();
-    avisar({ tipo: 'sync', subidos, bajados });
+    avisar({ tipo: 'sync', subidos, bajados, llegaron });
     if (bajados) avisar({ tipo: 'datos' });
   }
 }

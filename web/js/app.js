@@ -107,7 +107,7 @@ async function hojaEstado() {
     const otrosDisp = equipo.filter((d) => !d.revocado && d.id !== e.dispositivo?.id);
     let avisoV = '';
     if (vGit && vPC && N.versionMayor(vGit, vPC)) avisoV = `<p class="aviso-est pend">Hay una versión nueva (${esc(vGit)}). En el PC toca <b>Actualizar ahora</b>.</p>`;
-    else if (vPC && vApp && N.versionMayor(vPC, vApp)) avisoV = `<p class="aviso-est pend">El PC ya tiene la ${esc(vPC)}. Cierra la app del todo y ábrela otra vez para actualizarla.</p>`;
+    else if (vPC && vApp && N.versionMayor(vPC, vApp)) avisoV = `<p class="aviso-est pend">El PC ya tiene la ${esc(vPC)}. Toca <b>Actualizar la app</b> aquí abajo.</p>`;
     else if (vApp && (vPC || vGit)) avisoV = '<p class="aviso-est ok">Todo actualizado.</p>';
     $('#est-cuerpo', h).innerHTML = `
       <div class="tarjeta-plana">
@@ -144,13 +144,114 @@ async function hojaEstado() {
         </dl>
         ${avisoV}
       </div>
-      <button class="btn" id="est-sync">${icono('sync')} Sincronizar ahora</button>`;
+      <div class="dos"><button class="btn sec" id="est-sync">${icono('sync')} Sincronizar</button>
+      <button class="btn" id="est-act">${icono('sync')} Actualizar la app</button></div>
+      <p class="sec chico centro">«Actualizar la app» sube lo pendiente, trae la versión nueva si hay y recarga la pantalla.</p>`;
     $('#est-sync', h).addEventListener('click', () => N.sincronizar());
+    $('#est-act', h).addEventListener('click', async (ev) => { ev.currentTarget.disabled = true; ev.currentTarget.textContent = 'Actualizando…'; await actualizarApp({ forzar: true }); });
   };
   try { await pintar(); } catch (err) { $('#est-cuerpo', h).innerHTML = `<p class="rojo">${esc(err.message)}</p>`; }
   N.versionGitHub().then(() => pintar()).catch(() => {});
   const quitar = N.escuchar?.((ev) => { if (ev.tipo === 'sync') pintar(); });
   const t = setInterval(() => { if (!h.isConnected) { clearInterval(t); quitar?.(); } }, 1000);
+}
+
+// ---------- dirección vieja (http) → dirección segura (https) ----------
+const ES_PC = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+function pantallaFija(html) {
+  $('#fija')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="fija" class="pantalla-fija"><div class="pila">${html}</div></div>`);
+}
+async function revisarDireccion() {
+  const ya = await N.trasladado();
+  if (ya) {
+    pantallaFija(`<img src="/iconos/logo.png" alt="" class="fija-logo"><h2>Esta dirección ya no se usa</h2>
+      <p>Todo lo de este celular ya está en el PC. Sigue en la dirección nueva:</p><p class="fija-url">${esc(ya)}</p>
+      <a class="btn" href="${esc(ya)}/">Abrir la app nueva</a>
+      <p class="sec chico">Si tenías la app en la pantalla de inicio, bórrala y agrégala otra vez desde la nueva.</p>`);
+    return;
+  }
+  if (location.protocol !== 'http:' || ES_PC) return;
+  const info = await N.infoServidor();
+  if (!info?.https || !info.direcciones?.length) return;
+  const destino = info.direcciones.find((u) => new URL(u).hostname === location.hostname) || info.direcciones[0];
+  // ¿el celular ya confía en la dirección segura? (si no, primero hay que instalar el certificado)
+  const llega = await fetch(destino + '/api/info', { cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+  if (!N.estado.dispositivo) {
+    if (llega) location.replace(destino + '/' + location.hash);
+    else avisoDireccion(destino, false);
+    return;
+  }
+  if (!llega) return avisoDireccion(destino, false);
+  pantallaFija(`<img src="/iconos/logo.png" alt="" class="fija-logo"><h2>Pasando a la dirección nueva…</h2>
+    <p class="sec">Primero se sube todo lo de este celular al PC. No cierres la app.</p><p id="fija-est" class="sec chico"></p>`);
+  try {
+    const codigo = await N.prepararTraslado();
+    await N.marcarTrasladado(destino);
+    location.replace(`${destino}/#/traslado/${encodeURIComponent(codigo)}`);
+  } catch (e) {
+    $('#fija')?.remove();
+    avisoDireccion(destino, true, e.message);
+  }
+}
+function avisoDireccion(destino, confia, error = '') {
+  $('#banda-dir')?.remove();
+  document.querySelector('main, #vista')?.insertAdjacentHTML('beforebegin', `<div id="banda-dir" class="banda-dir">
+    <b>Estás en la dirección vieja de la app</b>
+    <small>${confia ? esc(error || 'No se pudo pasar todavía.') : 'Este celular aún no tiene el certificado del taller. Instálalo y la app se pasa sola a la dirección nueva.'}</small>
+    ${confia ? '<button class="btn" id="b-dir">Intentar otra vez</button>' : `<a class="btn" href="${esc(destino)}/instalar">Instalar el certificado</a>`}</div>`);
+  $('#b-dir')?.addEventListener('click', () => { $('#banda-dir')?.remove(); revisarDireccion(); });
+}
+async function pasarAqui(codigo) {
+  history.replaceState(null, '', '#/');
+  if (N.estado.dispositivo) { toast(`Este celular ya está conectado como ${N.estado.dispositivo.nombre}`); return router(); }
+  pantallaFija('<img src="/iconos/logo.png" alt="" class="fija-logo"><h2>Trayendo tus datos…</h2><p class="sec">Un momento.</p>');
+  try {
+    const d = await N.usarTraslado(decodeURIComponent(codigo));
+    $('#fija')?.remove();
+    toast(`Listo: sigues como ${d.nombre}. Ya estás en la dirección nueva.`, 'ok');
+  } catch (e) {
+    $('#fija')?.remove();
+    toast(e.message, 'error');
+  }
+  router();
+}
+
+// ---------- actualizar la app (traer la versión nueva y recargar) ----------
+let recargando = false;
+const enFormulario = () => /ingreso|editar|nuev[ao]/.test(location.hash) || !!document.querySelector('.hoja-fondo form');
+async function actualizarApp({ forzar = false } = {}) {
+  await N.sincronizar();
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg) { if (forzar) location.reload(); return false; }
+  await reg.update().catch(() => {});
+  const nuevo = reg.installing || reg.waiting;
+  if (nuevo) {
+    toast('Hay una versión nueva: actualizando…');
+    nuevo.postMessage?.('activar');
+    setTimeout(() => location.reload(), 4000);   // por si el aviso de cambio no llega
+    return true;
+  }
+  if (forzar) location.reload();
+  return false;
+}
+function vigilarVersion() {
+  if (!navigator.serviceWorker) return;
+  let habia = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!habia) { habia = true; return; }    // primera vez que se instala: no hace falta recargar
+    if (recargando) return;
+    if (enFormulario()) {
+      $('#banda-version')?.remove();
+      document.body.insertAdjacentHTML('beforeend', '<button id="banda-version" class="banda-version">Versión nueva lista · toca para actualizar</button>');
+      $('#banda-version').addEventListener('click', () => { recargando = true; location.reload(); });
+      return;
+    }
+    recargando = true;
+    location.reload();
+  });
+  // al volver a la app se busca versión nueva (además de la revisión normal del navegador)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {}); });
 }
 
 // ---------- temas ----------
@@ -241,6 +342,7 @@ async function router() {
   limpia.classList.add('entra');            // la pantalla nueva entra suave (una vez)
   vista().replaceWith(limpia);
   clearTimeout(router.t); router.t = setTimeout(() => limpia.classList.remove('entra'), 900);
+  if (partes[0] === 'traslado' && partes[1]) return pasarAqui(partes[1]);
   if (!N.estado.dispositivo) { marcarNav('/x'); return vistaEmparejar(); }
   document.body.classList.remove('sin-nav');
   // el botón flotante de ingreso se esconde en formularios y donde ya hay botones abajo
@@ -302,6 +404,7 @@ function tiempoRestante(o, ahora) {
   return { clase: r <= 3600000 ? 'naranja' : 'verde', texto: `Faltan ${duracion(r)}` };
 }
 
+const RECIEN = new Map();   // ingresos que llegaron de otro celular: id → hora (se resaltan 2 minutos)
 function tarjetaTaller(o, { ahora, reps, conFoto }) {
   const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ') || 'Equipo sin datos';
   const listo = esListo(o.estado);
@@ -312,13 +415,15 @@ function tarjetaTaller(o, { ahora, reps, conFoto }) {
   const repuesto = o.estado === 'esperando_repuesto' ? `<span class="pill-rep falta">Hay que conseguir el repuesto${o.motivo_demora ? ': ' + esc(o.motivo_demora) : ''}</span>`
     : reps.length ? `<span class="pill-rep ok">✓ Repuesto ${esc(pesos(mg.repuestos))}</span>` : '';
   const sig = SIGUIENTE[o.estado];
-  return `<div class="tt ${listo && horasListo >= HORAS_LISTO_ALERTA ? 'tt-alerta' : ''} ${t.clase === 'rojo' && !listo ? 'tt-atrasada' : ''}">
+  return `<div class="tt ${listo && horasListo >= HORAS_LISTO_ALERTA ? 'tt-alerta' : ''} ${t.clase === 'rojo' && !listo ? 'tt-atrasada' : ''} ${RECIEN.has(o.id) ? 'tt-nuevo' : ''}">
     <a class="tt-cuerpo" href="#/orden/${esc(o.id)}">
       <div class="tt-foto" ${conFoto ? `data-foto="${esc(conFoto)}"` : ''}>${conFoto ? '<span class="cargando"></span>' : icono('ventas')}</div>
       <div class="tt-info">
         <div class="tt-equipo">${esc(eq)}</div>
         <div class="tt-falla">${esc(o.falla || 'Sin falla anotada')}</div>
         <div class="tt-cliente">${esc(o.cliente?.nombre || '')}${o.recibido_por ? ` · <span class="sec">ingresó ${esc(o.recibido_por)}</span>` : ''}</div>
+        ${o._sucio && !o._subido ? `<div class="tt-sube ${N.estado.enLinea ? 'gira' : ''}">${icono('sync', 'mini')} Solo en este celular · ${N.estado.enLinea ? 'subiendo al PC…' : 'sube cuando haya conexión con el PC'}</div>` : ''}
+        ${RECIEN.has(o.id) ? `<div class="tt-sube llego">${icono('sync', 'mini')} Acaba de llegar${o.recibido_por ? ' de ' + esc(o.recibido_por) : ''}</div>` : ''}
         <div class="tt-fila">
           <span class="estado e-${esc(o.estado)}">${esc(ESTADOS[o.estado] || o.estado)}</span>
           ${listo ? `<span class="${horasListo >= HORAS_LISTO_ALERTA ? 'rojo' : 'verde'}">Listo hace ${esc(duracion(ahora - (o.listo_en || ahora)))}</span>` : `<span class="${t.clase}">${icono('reloj', 'mini')} ${esc(t.texto)}</span>`}
@@ -356,7 +461,15 @@ async function vistaInicio() {
   const pagar = recordarPagos(repuestos, ahora);
   const deudasAviso = await deudasPorRecordar(ahora);
   if (!['arreglar', 'listos', 'entregados', 'todos'].includes(filtro)) filtro = 'arreglar';
-  vista().innerHTML = `
+  for (const [k, h] of RECIEN) if (Date.now() - h > 120000) RECIEN.delete(k);
+  const misSinSubir = ordenes.filter((o) => o._sucio && !o._subido).length;
+  const yoId = N.estado.dispositivo?.id;
+  const otrosSubiendo = (await N.equipo()).filter((d) => !d.revocado && d.id !== yoId && d.pend_ingresos > 0);
+  const bandaSube = misSinSubir && !N.estado.enLinea
+    ? `<button class="banda-sube off" id="b-subir">${icono('sync')} <span><b>${misSinSubir === 1 ? '1 ingreso está' : misSinSubir + ' ingresos están'} solo en este celular</b><small>No ha llegado al PC. Conéctate al Wi-Fi del taller y toca aquí.</small></span></button>`
+    : misSinSubir ? `<div class="banda-sube gira">${icono('sync')} <span><b>Subiendo ${misSinSubir === 1 ? '1 ingreso' : misSinSubir + ' ingresos'} al PC…</b><small>En unos segundos lo ven los demás.</small></span></div>` : '';
+  const bandaOtros = otrosSubiendo.map((d) => `<div class="banda-sube gira">${icono('sync')} <span><b>${esc(d.nombre)} tiene ${d.pend_ingresos === 1 ? '1 ingreso' : d.pend_ingresos + ' ingresos'} por llegar</b><small>${d.ultimo_sync && Date.now() - d.ultimo_sync < 120000 ? 'Se está actualizando: aparece aquí en segundos.' : `Está guardado en su celular (se conectó ${esc(tiempoRelativo(d.ultimo_sync))}). Llega cuando abra la app con conexión al PC.`}</small></span></div>`).join('');
+  vista().innerHTML = `${bandaSube}${bandaOtros}
     ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < ahora) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
     ${deudasAviso.length ? `<a class="banda-aviso" href="#/deudas">${icono('pesos')} <span><b>${deudasAviso.some((x) => x.e.estado === 'vencida') ? 'Hay deudas vencidas' : deudasAviso.length === 1 ? `${esc(deudasAviso[0].d.nombre)}: se paga pronto` : `${deudasAviso.length} deudas se pagan pronto`}</b><small>${esc(pesos(deudasAviso.reduce((s, x) => s + x.e.falta, 0)))} · ${esc(deudasAviso.map((x) => x.d.nombre).slice(0, 3).join(', '))}</small></span></a>` : ''}
     ${'Notification' in window && Notification.permission === 'default' ? `<button class="banda-dia" id="b-notis">${icono('reloj')} <span><b>Activar avisos</b><small>Te avisa cuando a un arreglo le quede 1 hora</small></span><span class="flecha">›</span></button>` : ''}
@@ -418,6 +531,7 @@ async function vistaInicio() {
     }
   };
   pintar();
+  $('#b-subir')?.addEventListener('click', () => { N.sincronizar(); hojaEstado(); });
   $('#q').addEventListener('input', (e) => { busqueda = e.target.value; pintar(); });
   $('#hist').addEventListener('change', (e) => {
     if (e.target.id === 'h-desde') hist.desde = e.target.value;
@@ -746,8 +860,17 @@ async function arrancar() {
   db.pedirPersistencia();
   N.escuchar((ev) => {
     pintarSync();
+    if (ev.tipo === 'sync' && ev.llegaron?.length) {
+      for (const o of ev.llegaron) RECIEN.set(o.id, Date.now());
+      const o = ev.llegaron[0];
+      const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ');
+      toast(ev.llegaron.length === 1 ? `Llegó un ingreso${o.recibido_por ? ' de ' + o.recibido_por : ''}: ${eq || o.cliente?.nombre || o.numero}` : `Llegaron ${ev.llegaron.length} ingresos nuevos`, 'ok');
+    }
+    if (ev.tipo === 'sync' && !N.estado.sincronizando) {
+      N.equipo().then((eq) => { if (eq.some((d) => !d.revocado && d.id !== N.estado.dispositivo?.id && d.pend_ingresos > 0 && d.ultimo_sync && Date.now() - d.ultimo_sync < 120000)) N.programarSync(5000); });
+    }
     if (ev.tipo === 'sync' && ev.bajados) {
-      toast(`${ev.bajados} cambios recibidos del PC`);
+      if (!ev.llegaron?.length) toast(`${ev.bajados} cambios recibidos del PC`);
       // refresca la pantalla con lo nuevo, salvo si se está llenando un formulario o hay una hoja abierta
       const h = location.hash;
       if (!/ingreso|editar|nuev[ao]|ajustes/.test(h) && !document.querySelector('.hoja-fondo')) router();
@@ -756,11 +879,14 @@ async function arrancar() {
   pintarSync();
   addEventListener('hashchange', router);
   $('#atras').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
-  $('#sync').addEventListener('click', () => { N.sincronizar(); hojaEstado(); });
+  // tocar "Al día" sube y baja lo nuevo, trae la versión nueva de la app si hay (y recarga) y muestra el estado
+  $('#sync').addEventListener('click', () => { hojaEstado(); actualizarApp().then((nueva) => { if (!nueva && !enFormulario()) router(); }); });
   router();
   N.iniciarSyncAutomatica();
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('SW', e));
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('SW', e));
+    vigilarVersion();
   }
+  revisarDireccion().catch((e) => console.warn('dirección', e));
 }
 arrancar();

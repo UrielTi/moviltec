@@ -566,7 +566,8 @@ button.stat, button.banda-dia { font: inherit; text-align: left; cursor: pointer
 @keyframes sube { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
 /* tacto: botones, chips, tarjetas, onda */
-.btn, .chip, .fab { position: relative; overflow: hidden; }
+.btn, .chip { position: relative; overflow: hidden; }
+.fab { overflow: hidden; }
 .btn { transition: transform .12s, filter .15s, box-shadow .2s; }
 .btn:not(.sec) { box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--naranja) 75%, transparent); }
 .btn:active { transform: scale(.97); }

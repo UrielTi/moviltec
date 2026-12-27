@@ -230,6 +230,9 @@ class Base:
         for c in ("pend_ingresos", "pend_total"):
             if c not in cols:
                 self.con.execute(f"ALTER TABLE dispositivos ADD COLUMN {c} INTEGER NOT NULL DEFAULT 0")
+        for c in ("version_app", "origen"):   # con qué versión y desde qué dirección abre la app cada celular
+            if c not in cols:
+                self.con.execute(f"ALTER TABLE dispositivos ADD COLUMN {c} TEXT NOT NULL DEFAULT ''")
         self.con.execute("CREATE TABLE IF NOT EXISTS traslados(codigo TEXT PRIMARY KEY, dispositivo TEXT NOT NULL, "
                          "datos TEXT NOT NULL, expira INTEGER NOT NULL, usado INTEGER NOT NULL DEFAULT 0)")
         # un mismo celular puede tener más de un token: uno por cada dirección o app donde se abrió
@@ -449,7 +452,8 @@ class Base:
                         "gano": nombres.get(f["gano_por"], f["gano_por"]), "perdio": nombres.get(f["perdio_por"], f["perdio_por"])})
         return out
 
-    def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "", pendientes: dict | None = None) -> dict:
+    def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "", pendientes: dict | None = None,
+                    app: dict | None = None) -> dict:
         ahora = ahora_ms()
         choques_sync: list[dict] = []
         devolver: list[tuple[str, str]] = []   # registros que el celular tiene viejos: se le mandan del PC
@@ -503,6 +507,9 @@ class Base:
             self.con.execute(
                 "UPDATE dispositivos SET ultimo_sync=?, ultima_ip=?, total_subidos=total_subidos+? WHERE id=?",
                 (ahora, ip, aplicados, disp["id"]))
+            if isinstance(app, dict):
+                self.con.execute("UPDATE dispositivos SET version_app=?, origen=? WHERE id=?",
+                                 (str(app.get("version") or "")[:20], str(app.get("origen") or "")[:120], disp["id"]))
             if isinstance(pendientes, dict):   # lo que ese celular todavía tiene sin subir (para que los demás lo vean)
                 def num(k):
                     try:

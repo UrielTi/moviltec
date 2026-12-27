@@ -33,7 +33,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -167,7 +167,8 @@ def crear_manejador(est: Estado):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             origen = self.headers.get("Origin")
-            if origen and urlparse(self.path).path.startswith("/api/") and not urlparse(self.path).path.startswith("/api/admin") \
+            ruta = urlparse(self.path).path
+            if origen and not ruta.startswith("/api/admin") and ruta not in ("/admin", "/admin.html") \
                     and est.origen_permitido(origen):
                 self.send_header("Access-Control-Allow-Origin", origen)
                 self.send_header("Vary", "Origin")
@@ -257,6 +258,12 @@ def crear_manejador(est: Estado):
             token = aut[7:] if aut.startswith("Bearer ") else None
             return est.base.autenticar(token)
 
+        def _archivos_app(self) -> list[str]:
+            """Lo que el celular guarda para abrir la app sin el PC (todo web/ menos el Panel y el instalador)."""
+            fuera = {"admin.html", "instalar.html", "sw.js"}
+            return sorted("/" + a.relative_to(WEB).as_posix() for a in WEB.rglob("*")
+                          if a.is_file() and a.name not in fuera and not a.name.startswith("."))
+
         def _estatico(self, ruta: str) -> None:
             if ruta in ("", "/"):
                 ruta = "/index.html"
@@ -305,6 +312,8 @@ def crear_manejador(est: Estado):
                     return self._estatico("/instalar.html")
                 if p == "/api/info":   # sin token: la app abierta por http pregunta si ya hay dirección segura
                     return self._json(200, {"https": bool(est.https), "direcciones": est.direcciones(), "version": VERSION})
+                if p == "/api/app":
+                    return self._json(200, {"version": VERSION, "archivos": self._archivos_app()})
                 if p == "/api/ping":
                     disp = self._dispositivo()
                     return self._json(200 if disp else 401, {"ok": bool(disp), "hora_servidor": int(time.time() * 1000),
@@ -391,7 +400,7 @@ def crear_manejador(est: Estado):
                         return self._json(401, {"error": "Dispositivo no emparejado o revocado"})
                     d = self._cuerpo_json()
                     r = est.base.sincronizar(disp, int(d.get("desde") or 0), d.get("cambios") or [],
-                                             self.client_address[0], d.get("pendientes"))
+                                             self.client_address[0], d.get("pendientes"), d.get("app"))
                     r["direcciones"] = est.direcciones()
                     r["equipo"] = est.base.equipo()
                     r["version"] = VERSION

@@ -105,6 +105,34 @@ class PruebasServidor(unittest.TestCase):
         self.assertEqual(r.status, 200)
         c.close()
 
+    def test_la_app_se_baja_por_otra_direccion_del_pc(self):
+        # la app instalada en una dirección (p. ej. la IP vieja) baja la versión nueva por la que sí responde
+        import moviltec
+        with urllib.request.urlopen(self.url + "/api/app", timeout=5) as r:
+            m = json.loads(r.read())
+        self.assertEqual(m["version"], moviltec.VERSION)
+        for f in ("/index.html", "/js/app.js", "/js/nucleo.js", "/app.css", "/iconos/logo.png"):
+            self.assertIn(f, m["archivos"])
+        for f in ("/admin.html", "/sw.js", "/instalar.html"):
+            self.assertNotIn(f, m["archivos"])
+        propio = "http://127.0.0.1:9999"
+        req = urllib.request.Request(self.url + "/js/app.js", headers={"Origin": propio})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), propio)
+        req = urllib.request.Request(self.url + "/js/app.js", headers={"Origin": "https://otro-sitio.com"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertIsNone(r.headers.get("Access-Control-Allow-Origin"))
+        req = urllib.request.Request(self.url + "/admin", headers={"Origin": propio})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertIsNone(r.headers.get("Access-Control-Allow-Origin"))
+
+    def test_el_panel_sabe_version_y_direccion_de_cada_celular(self):
+        c = self.nuevo_celular("Versiones")
+        st, _ = c.pedir("POST", "/api/sync", {"desde": 0, "cambios": [], "app": {"version": "1.8.1", "origen": "https://192.168.1.50:8781"}})
+        self.assertEqual(st, 200)
+        d = next(x for x in self.est.base.dispositivos() if x["id"] == c.disp["id"])
+        self.assertEqual((d["version_app"], d["origen"]), ("1.8.1", "https://192.168.1.50:8781"))
+
     def post(self, ruta, cuerpo):
         req = urllib.request.Request(self.url + ruta, data=json.dumps(cuerpo).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})

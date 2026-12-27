@@ -114,7 +114,7 @@
     </section>
     <section class="caja">
       <h2>Celulares emparejados</h2>
-      <table><thead><tr><th></th><th>Nombre</th><th>Última sincronización</th><th>Registros subidos</th><th>IP</th><th></th></tr></thead><tbody id="disp"></tbody></table>
+      <table><thead><tr><th></th><th>Nombre</th><th>Última sincronización</th><th>Registros subidos</th><th>App</th><th></th></tr></thead><tbody id="disp"></tbody></table>
     </section>
     <section class="caja">
       <h2>Deudas de cada usuario</h2>
@@ -163,7 +163,8 @@ async function cargar(post = false) {
   document.getElementById('disp').innerHTML = d.dispositivos.map((x) => `<tr>
     <td><span class="letra">${esc(x.letra)}</span></td><td>${esc(x.nombre)}${x.revocado ? ' <span class="aviso">(desconectado)</span>' : ''}</td>
     <td class="${x.ultimo_sync && Date.now() - x.ultimo_sync < 60000 ? 'ok' : ''}">${hora(x.ultimo_sync)}</td>
-    <td>${x.total_subidos}</td><td>${esc(x.ultima_ip || '')}</td>
+    <td>${x.total_subidos}</td><td>${x.version_app ? 'v' + esc(x.version_app) : '—'}${x.version_app && x.version_app !== d.version && !x.revocado ? ' <span class="aviso">(vieja: se actualiza sola al abrirla)</span>' : ''}
+      <br><small class="sec">${esc((() => { try { return x.origen ? new URL(x.origen).host : ''; } catch { return ''; } })())}${x.ultima_ip ? ' · ' + esc(x.ultima_ip) : ''}</small></td>
     <td>${x.revocado ? '' : `<button class="sec" data-rev="${esc(x.id)}">Desconectar</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="sec">Todavía no hay celulares.</td></tr>';
   const val = (v) => v === null || v === undefined || v === '' ? '—' : esc(typeof v === 'object' ? JSON.stringify(v) : v);
   document.getElementById('choques').innerHTML = (d.choques || []).map((c) => `<tr><td>${hora(c.fecha)}</td>

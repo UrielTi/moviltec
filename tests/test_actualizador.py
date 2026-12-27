@@ -67,9 +67,10 @@ class TestVersiones(unittest.TestCase):
             A.url_zip("v1.2.0/../../otra")
 
     def test_el_celular_se_actualiza_con_el_pc(self):
+        # el service worker baja la versión que diga el PC (/api/app); no lleva la versión escrita
         sw = (RAIZ / "web" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn(f"moviltec-v{moviltec.VERSION}'", sw,
-                      "sube también la versión de web/sw.js, o los celulares no bajan la app nueva")
+        self.assertIn("/api/app", sw)
+        self.assertNotIn(f"moviltec-v{moviltec.VERSION}'", sw)
 
 
 class TestInstalar(unittest.TestCase):

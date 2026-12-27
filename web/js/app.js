@@ -148,7 +148,12 @@ async function hojaEstado() {
       <button class="btn" id="est-act">${icono('sync')} Actualizar la app</button></div>
       <p class="sec chico centro">«Actualizar la app» sube lo pendiente, trae la versión nueva si hay y recarga la pantalla.</p>`;
     $('#est-sync', h).addEventListener('click', () => N.sincronizar());
-    $('#est-act', h).addEventListener('click', async (ev) => { ev.currentTarget.disabled = true; ev.currentTarget.textContent = 'Actualizando…'; await actualizarApp({ forzar: true }); });
+    $('#est-act', h).addEventListener('click', async (ev) => {
+      const b = ev.currentTarget, txt = b.innerHTML;
+      b.disabled = true; b.textContent = 'Buscando versión nueva…';
+      await actualizarApp({ forzar: true });
+      if (b.isConnected) { b.disabled = false; b.innerHTML = txt; pintar(); }
+    });
   };
   try { await pintar(); } catch (err) { $('#est-cuerpo', h).innerHTML = `<p class="rojo">${esc(err.message)}</p>`; }
   N.versionGitHub().then(() => pintar()).catch(() => {});
@@ -220,20 +225,64 @@ async function pasarAqui(codigo) {
 // ---------- actualizar la app (traer la versión nueva y recargar) ----------
 let recargando = false;
 const enFormulario = () => /ingreso|editar|nuev[ao]/.test(location.hash) || !!document.querySelector('.hoja-fondo form');
-async function actualizarApp({ forzar = false } = {}) {
-  await N.sincronizar();
-  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
-  if (!reg) { if (forzar) location.reload(); return false; }
-  await reg.update().catch(() => {});
-  const nuevo = reg.installing || reg.waiting;
-  if (nuevo) {
-    toast('Hay una versión nueva: actualizando…');
-    nuevo.postMessage?.('activar');
-    setTimeout(() => location.reload(), 4000);   // por si el aviso de cambio no llega
-    return true;
-  }
-  if (forzar) location.reload();
-  return false;
+let actualizando = false, ultimoIntento = 0;
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Trae la versión de la app que tiene el PC. El service worker la baja por la dirección donde el PC
+ * responde (la de la sincronización: Wi-Fi o Tailscale), aunque la dirección donde se instaló la app
+ * ya no sirva: así nunca hay que volver a escanear el QR para actualizar.
+ * forzar = lo pidió la persona (se le dice qué pasó); si no, es automático y callado salvo al bajar.
+ */
+async function actualizarApp({ forzar = false, sinSync = false } = {}) {
+  if (actualizando) return false;
+  actualizando = true;
+  try {
+    if (!sinSync) await Promise.race([N.sincronizar().catch(() => {}), esperar(8000)]);
+    const [vPC, vApp] = [await db.meta('version_pc', ''), await N.versionApp()];
+    if (!vPC || (vApp && !N.versionMayor(vPC, vApp))) {
+      if (forzar) toast(!N.estado.enLinea ? 'Sin conexión con el PC: no se puede buscar versión nueva ahora' : `Ya tienes la última versión (${vApp || vPC})`, N.estado.enLinea ? 'ok' : 'error');
+      navigator.serviceWorker?.getRegistration?.().then((r) => r?.update()).catch(() => {});
+      return false;
+    }
+    ultimoIntento = Date.now();
+    if (!navigator.serviceWorker?.controller) { location.reload(); return true; }
+    const sabe = (await N.alSW({ tipo: 'version' }, 2000))?.cargador;
+    if (!sabe) {
+      // service worker de antes: solo se actualiza por la dirección donde se instaló
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+      await reg?.update().catch(() => {});
+      const nuevo = reg?.installing || reg?.waiting;
+      if (nuevo) { toast(`Bajando la versión ${vPC}…`); nuevo.postMessage?.('activar'); setTimeout(() => recargarConCola(), 6000); return true; }
+      if (forzar) toast(`No llego a ${location.host} para bajar la versión ${vPC}. Escanea el QR del Panel una vez y toca tu nombre.`, 'error');
+      return false;
+    }
+    const bases = [...new Set([N.estado.enLinea ? N.estado.servidor : '', location.origin].filter(Boolean))];
+    let motivo = 'no hay conexión con el PC';
+    toast(`Bajando la versión ${vPC} del PC…`);
+    for (const b of bases) {
+      const r = await N.alSW({ tipo: 'traer', base: b === location.origin ? '' : b }, 100000);
+      if (r?.tipo === 'traido') {
+        toast(`Versión ${r.version} lista`, 'ok');
+        if (enFormulario() && !forzar) { mostrarBandaVersion(); return true; }
+        recargarConCola();
+        return true;
+      }
+      motivo = r?.motivo || 'el celular no contestó';
+    }
+    toast(`No se pudo bajar la versión ${vPC} (${motivo}). Se vuelve a intentar sola.`, 'error');
+    return false;
+  } finally { actualizando = false; }
+}
+function mostrarBandaVersion() {
+  $('#banda-version')?.remove();
+  document.body.insertAdjacentHTML('beforeend', '<button id="banda-version" class="banda-version">Versión nueva lista · toca para actualizar</button>');
+  $('#banda-version').addEventListener('click', () => recargarConCola());
+}
+/** Después de cada sincronización: si el PC tiene una versión más nueva, se trae sola (cada 5 min si falla). */
+async function revisarVersionTrasSync() {
+  if (actualizando || Date.now() - ultimoIntento < 300000) return;
+  const [vPC, vApp] = [await db.meta('version_pc', ''), await N.versionApp()];
+  if (vPC && vApp && N.versionMayor(vPC, vApp)) actualizarApp({ sinSync: true });
 }
 /**
  * Antes de pasar a la versión nueva se sube lo pendiente (si hay PC). Lo que no alcance a subir no se
@@ -254,12 +303,7 @@ function vigilarVersion() {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!habia) { habia = true; return; }    // primera vez que se instala: no hace falta recargar
     if (recargando) return;
-    if (enFormulario()) {
-      $('#banda-version')?.remove();
-      document.body.insertAdjacentHTML('beforeend', '<button id="banda-version" class="banda-version">Versión nueva lista · toca para actualizar</button>');
-      $('#banda-version').addEventListener('click', () => recargarConCola());
-      return;
-    }
+    if (enFormulario()) return mostrarBandaVersion();
     recargarConCola();
   });
   // al volver a la app se busca versión nueva (además de la revisión normal del navegador)
@@ -914,6 +958,7 @@ async function arrancar() {
       const eq = [o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' ');
       toast(ev.llegaron.length === 1 ? `Llegó un ingreso${o.recibido_por ? ' de ' + o.recibido_por : ''}: ${eq || o.cliente?.nombre || o.numero}` : `Llegaron ${ev.llegaron.length} ingresos nuevos`, 'ok');
     }
+    if (ev.tipo === 'sync' && !N.estado.sincronizando && N.estado.enLinea) revisarVersionTrasSync().catch(() => {});
     if (ev.tipo === 'sync' && !N.estado.sincronizando) {
       N.equipo().then((eq) => { if (eq.some((d) => !d.revocado && d.id !== N.estado.dispositivo?.id && d.pend_ingresos > 0 && d.ultimo_sync && Date.now() - d.ultimo_sync < 120000)) N.programarSync(5000); });
     }
@@ -928,7 +973,7 @@ async function arrancar() {
   addEventListener('hashchange', router);
   $('#atras').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/')));
   // tocar "Al día" sube y baja lo nuevo, trae la versión nueva de la app si hay (y recarga) y muestra el estado
-  $('#sync').addEventListener('click', () => { hojaEstado(); actualizarApp().then((nueva) => { if (!nueva && !enFormulario()) router(); }); });
+  $('#sync').addEventListener('click', () => { hojaEstado(); actualizarApp().then((nueva) => { if (!nueva && !enFormulario() && !document.querySelector('.hoja-fondo')) router(); }); });
   router();
   N.iniciarSyncAutomatica();
   if ('serviceWorker' in navigator && window.isSecureContext) {

@@ -86,8 +86,28 @@ const REPO = 'UrielTi/moviltec';
 const numeroV = (v) => String(v || '').replace(/^v/, '').split('.').map(Number).reduce((s, n) => s * 1000 + (n || 0), 0);
 export const versionMayor = (a, b) => numeroV(a) > numeroV(b);
 /** Versión de esta app (la del caché del service worker). */
+/** Habla con el service worker: { tipo } → su respuesta (o null si no contesta a tiempo). */
+export function alSW(mensaje, espera = 5000) {
+  const sw = navigator.serviceWorker?.controller;
+  if (!sw) return Promise.resolve(null);
+  const id = Math.random().toString(36).slice(2);
+  return new Promise((ok) => {
+    const t = setTimeout(() => { navigator.serviceWorker.removeEventListener('message', oir); ok(null); }, espera);
+    function oir(e) {
+      if (e.data?.id !== id) return;
+      clearTimeout(t); navigator.serviceWorker.removeEventListener('message', oir); ok(e.data);
+    }
+    navigator.serviceWorker.addEventListener('message', oir);
+    sw.postMessage({ ...mensaje, id });
+  });
+}
 export async function versionApp() {
-  try { const k = (await caches.keys()).find((x) => x.startsWith('moviltec-v')); return k ? k.slice('moviltec-v'.length) : ''; } catch { return ''; }
+  const r = await alSW({ tipo: 'version' }, 2000);
+  if (r?.version) return r.version;
+  try {   // service worker de antes: un caché por versión
+    const ks = (await caches.keys()).filter((x) => x.startsWith('moviltec-v')).map((k) => k.slice('moviltec-v'.length));
+    return ks.sort((a, b) => (versionMayor(a, b) ? 1 : versionMayor(b, a) ? -1 : 0)).pop() || '';
+  } catch { return ''; }
 }
 /** Última versión publicada en GitHub: la que dijo el PC, o se pregunta directo (una vez por hora). */
 export async function versionGitHub(forzar = false) {
@@ -271,6 +291,7 @@ export async function sincronizar() {
     // tenga guardado cómo está en el PC (_base). Lo que este celular tenga sin subir no se pisa.
     if (!(await db.meta('con_base', false))) await db.ponerMeta('desde', 0);
     await subirArchivos();
+    const app = { version: await versionApp(), origen: location.origin };
     for (let vuelta = 0; vuelta < 50; vuelta++) {
       const desde = await db.meta('desde', 0);
       const enviados = [];
@@ -290,7 +311,7 @@ export async function sincronizar() {
       }
       const r = await pedir('/api/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ desde, cambios: enviados, pendientes }),
+        body: JSON.stringify({ desde, cambios: enviados, pendientes, app }),
       }, 30000);
       if (r.status === 401) throw new Error('no-autorizado');
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Error del PC');

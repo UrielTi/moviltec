@@ -122,6 +122,11 @@
       <div id="deudas-usuarios"><p class="sec">Cargando…</p></div>
     </section>
     <section class="caja">
+      <h2>Cambios que chocaron</h2>
+      <p class="sec chico">Cuando dos personas cambian <b>el mismo dato</b> de un registro sin verse (una sin conexión), queda lo más nuevo y aquí se guarda lo otro para que nada se pierda. Si cambiaron datos distintos, se unen solos y no sale nada aquí.</p>
+      <table><thead><tr><th>Hora</th><th>Registro</th><th>Dato</th><th>Quedó</th><th>Se reemplazó</th></tr></thead><tbody id="choques"></tbody></table>
+    </section>
+    <section class="caja">
       <h2>Actividad de sincronización</h2>
       <p class="sec chico">Cuándo cada celular le envió al PC lo que registró. No es el historial de los equipos: ese está en cada orden.</p>
       <table><thead><tr><th>Hora</th><th>Dispositivo</th><th>Qué subió</th><th>Bajó</th></tr></thead><tbody id="log"></tbody></table>
@@ -160,6 +165,11 @@ async function cargar(post = false) {
     <td class="${x.ultimo_sync && Date.now() - x.ultimo_sync < 60000 ? 'ok' : ''}">${hora(x.ultimo_sync)}</td>
     <td>${x.total_subidos}</td><td>${esc(x.ultima_ip || '')}</td>
     <td>${x.revocado ? '' : `<button class="sec" data-rev="${esc(x.id)}">Desconectar</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="sec">Todavía no hay celulares.</td></tr>';
+  const val = (v) => v === null || v === undefined || v === '' ? '—' : esc(typeof v === 'object' ? JSON.stringify(v) : v);
+  document.getElementById('choques').innerHTML = (d.choques || []).map((c) => `<tr><td>${hora(c.fecha)}</td>
+    <td>${esc(c.numero || c.tabla)}</td><td>${esc(c.campo)}</td>
+    <td>${val(c.ganador)} <small class="sec">(${esc(c.gano || '')})</small></td>
+    <td>${val(c.perdido)} <small class="sec">(${esc(c.perdio || '')})</small></td></tr>`).join('') || '<tr><td colspan="5" class="sec">Ninguno. Todo se ha unido sin problema.</td></tr>';
   const primero = d.registro[0]?.id;
   document.getElementById('log').innerHTML = agrupar(d.registro).map((s) => {
     const qu = Object.entries(s.detalle.nuevos_por_tabla || {}).map(([k, n]) => `${n} ${NOMBRES[k] || k} nuevos`);

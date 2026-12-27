@@ -19,12 +19,15 @@ export function gana(a, b) {
 export function decidirEntrante(local, entrante) {
   if (!local) return 'aplicar';
   if (!local._sucio) return 'aplicar';
+  // Con lo que había antes de editar (_base), el PC une los cambios campo por campo al subir:
+  // aquí no se pisa nada; lo unido vuelve en la misma sincronización.
+  if (local._base) return 'conservar';
   return gana(entrante, local) ? 'aplicar' : 'conservar';
 }
 
 /** Convierte un registro remoto al formato local. */
 export function aLocal(c) {
-  return { ...(c.datos || {}), id: c.id, actualizado: c.actualizado, por: c.por, borrado: c.borrado ? 1 : 0, _sucio: 0 };
+  return { ...(c.datos || {}), id: c.id, actualizado: c.actualizado, por: c.por, borrado: c.borrado ? 1 : 0, _sucio: 0, _base: c.datos || {} };
 }
 
 /** Convierte un registro local al cambio que se manda al PC (sin campos internos). */
@@ -34,7 +37,8 @@ export function aCambio(tabla, reg) {
     if (k.startsWith('_') || ['id', 'actualizado', 'por', 'borrado'].includes(k)) continue;
     datos[k] = v;
   }
-  return { tabla, id: reg.id, actualizado: reg.actualizado, por: reg.por, borrado: !!reg.borrado, datos };
+  // base: cómo estaba el registro la última vez que se vio en el PC (para unir cambios sin perder nada)
+  return { tabla, id: reg.id, actualizado: reg.actualizado, por: reg.por, borrado: !!reg.borrado, datos, ...(reg._base ? { base: reg._base } : {}) };
 }
 
 /** Tras la respuesta del PC: ¿se puede marcar como subido? Solo si no se editó mientras tanto. */

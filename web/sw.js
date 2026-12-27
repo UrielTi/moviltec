@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el celular para abrirla aunque el PC esté apagado o lejos.
 // Los datos no pasan por aquí (van en IndexedDB); la API nunca se guarda en caché.
-const VERSION = 'moviltec-v1.8.0';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
+const VERSION = 'moviltec-v1.8.1';   // igual a VERSION de servidor/moviltec.py: al cambiar, los celulares se actualizan
 const ARCHIVOS = [
   '/', '/index.html', '/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/nucleo.js', '/js/db.js', '/js/sync-core.js', '/js/mensajes.js', '/js/cripto.js',
@@ -8,8 +8,12 @@ const ARCHIVOS = [
   '/temas.css', '/iconos/icono.svg', '/iconos/logo.png', '/iconos/favicon.png', '/iconos/icono-180.png', '/iconos/icono-192.png', '/iconos/icono-512.png',
 ];
 
+// Cada versión se guarda completa y de una sola vez (sin la caché HTTP): nunca quedan archivos de
+// dos versiones mezclados, que dejarían la app en blanco.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION)
+    .then((c) => c.addAll(ARCHIVOS.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -23,15 +27,13 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   if (['/admin', '/instalar', '/ca.crt'].includes(url.pathname)) return;
   const clave = e.request.mode === 'navigate' ? '/index.html' : url.pathname;
-  // Primero la copia guardada (rápido y sin conexión); de fondo se actualiza si el PC responde.
+  // La copia guardada de esta versión (rápido y sin conexión). Lo nuevo llega solo con una versión
+  // nueva del service worker, que trae todos los archivos juntos.
   e.respondWith(caches.open(VERSION).then(async (cache) => {
     const guardada = await cache.match(clave);
-    const red = fetch(e.request).then((r) => {
-      if (r.ok && r.type === 'basic') cache.put(clave, r.clone());
-      return r;
-    }).catch(() => null);
-    if (guardada) { e.waitUntil(red); return guardada; }
-    return (await red) || new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (guardada) return guardada;
+    const r = await fetch(e.request).catch(() => null);
+    return r || new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }));
 });
 

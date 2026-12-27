@@ -33,7 +33,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -444,7 +444,7 @@ def crear_manejador(est: Estado):
                 "puertos": {"http": est.puerto_http, "https": est.puerto_https},
                 "codigo": codigo, "urls": urls, "qr_svg": qr, "qr_instalar_svg": qr_ca,
                 "url_instalar": f"http://{ips[0]}:{est.puerto_http}/instalar" if ips else "",
-                "dispositivos": est.base.dispositivos(), "registro": est.base.registro_sync(),
+                "dispositivos": est.base.dispositivos(), "registro": est.base.registro_sync(), "choques": est.base.choques(),
                 "totales": {t: est.base.contar(t) for t in ("ordenes", "ventas", "fotos", "eventos")},
                 "seq": est.base.seq_actual(),
                 "remoto": {k: v for k, v in est.remoto.items() if k != "cert"} | {

@@ -22,6 +22,8 @@ import threading
 import time
 from pathlib import Path
 
+from fusion import fusionar
+
 TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catalogo", "deudas")
 ESTADOS_CATALOGO = ("arreglando", "disponible", "reservado", "vendido")
 MODALIDADES = ("contado", "apartado")
@@ -85,6 +87,19 @@ def ahora_ms() -> int:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _diferencias(queda: dict, reemplazado: dict, gana_celular: bool) -> list[dict]:
+    """Datos que el reemplazado tenía distintos (sin base no se sabe quién los cambió: se anotan)."""
+    out = []
+    for k in dict.fromkeys([*reemplazado.keys(), *queda.keys()]):
+        if k in reemplazado and not _mismo(queda.get(k), reemplazado.get(k)):
+            out.append({"campo": k, "ganador": queda.get(k), "perdido": reemplazado.get(k), "gano_celular": gana_celular})
+    return out
+
+
+def _mismo(a, b) -> bool:
+    return json.dumps(a, sort_keys=True, ensure_ascii=False) == json.dumps(b, sort_keys=True, ensure_ascii=False)
 
 
 def letra_para(n: int) -> str:
@@ -216,6 +231,10 @@ class Base:
         # (Wi-Fi, Tailscale, ícono de inicio, navegador). Ninguno deja de servir al sumar otro.
         self.con.execute("CREATE TABLE IF NOT EXISTS tokens(token_hash TEXT PRIMARY KEY, dispositivo TEXT NOT NULL, "
                          "creado INTEGER NOT NULL)")
+        # cuando dos celulares cambian el mismo campo a valores distintos: qué quedó y qué se perdió
+        self.con.execute("CREATE TABLE IF NOT EXISTS choques(id INTEGER PRIMARY KEY AUTOINCREMENT, fecha INTEGER NOT NULL, "
+                         "tabla TEXT NOT NULL, rid TEXT NOT NULL, numero TEXT, campo TEXT NOT NULL, "
+                         "ganador TEXT, perdido TEXT, gano_por TEXT, perdio_por TEXT)")
 
     def cerrar(self):
         self.con.close()
@@ -338,7 +357,7 @@ class Base:
     def seq_actual(self) -> int:
         return self.con.execute("SELECT COALESCE(MAX(seq),0) FROM registros").fetchone()[0]
 
-    def _aplicar(self, disp: dict, c: dict, ahora: int) -> str:
+    def _aplicar(self, disp: dict, c: dict, ahora: int, choques_sync: list | None = None) -> str:
         tabla, rid = c.get("tabla"), c.get("id")
         if tabla not in TABLAS:
             raise ErrorDatos("tabla desconocida")
@@ -353,7 +372,7 @@ class Base:
         if not borrado:
             validar(tabla, datos)
         por = disp["id"]
-        ex = self.con.execute("SELECT actualizado, por, datos FROM registros WHERE tabla=? AND id=?",
+        ex = self.con.execute("SELECT actualizado, por, datos, borrado FROM registros WHERE tabla=? AND id=?",
                               (tabla, rid)).fetchone()
         if tabla == "deudas":
             # las deudas son personales: solo su dueño las ve y las cambia (se pasan a otro celular desde el PC)
@@ -361,7 +380,36 @@ class Base:
             if dueno != disp["id"]:
                 raise ErrorDatos("esta deuda es de otro usuario")
             datos = {**datos, "dueno_id": dueno}
-        if ex and (act, por) <= (ex["actualizado"], ex["por"]):
+        base = c.get("base")
+        if ex and isinstance(base, dict) and tabla != "deudas":
+            # el celular dice qué tenía antes de editar: se unen los cambios campo por campo
+            ex_datos = json.loads(ex["datos"])
+            mia_gana = (act, por) > (ex["actualizado"], ex["por"])
+            if _mismo(ex_datos, base):
+                final, final_borrado, choques = datos, borrado, []   # nadie más lo tocó: este cambio es el último
+            else:
+                final, choques = fusionar(tabla, base, ex_datos, datos, mia_gana)
+                final_borrado = borrado if mia_gana else ex["borrado"]
+                if borrado != ex["borrado"]:
+                    choques.append({"campo": "(eliminado)", "ganador": bool(final_borrado), "perdido": not final_borrado,
+                                    "gano_celular": mia_gana})
+                if not final_borrado:
+                    try:
+                        validar(tabla, final)
+                    except ErrorDatos:
+                        final = datos if mia_gana else ex_datos
+            if _mismo(final, ex_datos) and final_borrado == ex["borrado"] and _mismo(final, datos):
+                return "ignorado"   # ya estaba igual
+            self._anotar_choques(choques, ahora, tabla, rid, final.get("numero") or ex_datos.get("numero"), por, ex["por"], choques_sync)
+            # versión nueva más reciente que las dos: así les llega a todos, también al que mandó
+            act = max(act, ex["actualizado"] + 1)
+            datos, borrado = final, final_borrado
+        elif ex and (act, por) <= (ex["actualizado"], ex["por"]):
+            # celular sin versión que une cambios: queda lo más nuevo; lo de este celular se anota
+            if ex["por"] != por and not tabla == "deudas":
+                ex_datos = json.loads(ex["datos"])
+                self._anotar_choques(_diferencias(ex_datos, datos, gana_celular=False), ahora, tabla, rid,
+                                     ex_datos.get("numero"), por, ex["por"], choques_sync)
             return "ignorado"  # ya está esta versión o una más nueva
         seq = self.seq_actual() + 1
         self.con.execute(
@@ -371,8 +419,29 @@ class Base:
             (tabla, rid, json.dumps(datos, ensure_ascii=False, separators=(",", ":")), act, por, borrado, seq))
         return "nuevo" if not ex else "actualizado"
 
+    def _anotar_choques(self, choques, ahora, tabla, rid, numero, por, otro, choques_sync) -> None:
+        for ch in choques:
+            self.con.execute(
+                "INSERT INTO choques(fecha,tabla,rid,numero,campo,ganador,perdido,gano_por,perdio_por) VALUES(?,?,?,?,?,?,?,?,?)",
+                (ahora, tabla, rid, str(numero or ""), ch["campo"],
+                 json.dumps(ch["ganador"], ensure_ascii=False), json.dumps(ch["perdido"], ensure_ascii=False),
+                 por if ch["gano_celular"] else otro, otro if ch["gano_celular"] else por))
+            if choques_sync is not None:
+                choques_sync.append({"tabla": tabla, "id": rid, "numero": numero or "", **ch})
+
+    def choques(self, limite: int = 50) -> list[dict]:
+        nombres = {d["id"]: d["nombre"] for d in self.con.execute("SELECT id, nombre FROM dispositivos")}
+        out = []
+        for f in self.con.execute("SELECT * FROM choques ORDER BY id DESC LIMIT ?", (limite,)):
+            out.append({"fecha": f["fecha"], "tabla": f["tabla"], "numero": f["numero"], "campo": f["campo"],
+                        "ganador": json.loads(f["ganador"]) if f["ganador"] else None,
+                        "perdido": json.loads(f["perdido"]) if f["perdido"] else None,
+                        "gano": nombres.get(f["gano_por"], f["gano_por"]), "perdio": nombres.get(f["perdio_por"], f["perdio_por"])})
+        return out
+
     def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "", pendientes: dict | None = None) -> dict:
         ahora = ahora_ms()
+        choques_sync: list[dict] = []
         resultado = {"nuevo": 0, "actualizado": 0, "ignorado": 0}
         rechazados = []
         por_tabla: dict[str, int] = {}
@@ -381,7 +450,7 @@ class Base:
             try:
                 for c in cambios if isinstance(cambios, list) else []:
                     try:
-                        r = self._aplicar(disp, c if isinstance(c, dict) else {}, ahora)
+                        r = self._aplicar(disp, c if isinstance(c, dict) else {}, ahora, choques_sync)
                         resultado[r] += 1
                         if r == "nuevo":
                             por_tabla[c["tabla"]] = por_tabla.get(c["tabla"], 0) + 1
@@ -427,7 +496,7 @@ class Base:
                     (disp["id"], ahora, len(cambios or []), aplicados, len(salida),
                      json.dumps({"nuevos_por_tabla": por_tabla, "rechazados": len(rechazados)})))
         return {"resultado": resultado, "rechazados": rechazados, "cambios": salida,
-                "hasta": hasta, "mas": mas, "hora_servidor": ahora}
+                "hasta": hasta, "mas": mas, "hora_servidor": ahora, "choques": choques_sync}
 
     def _duenos_deudas(self) -> dict:
         return {f["id"]: (json.loads(f["datos"]).get("dueno_id") or f["por"])

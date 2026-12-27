@@ -235,6 +235,19 @@ async function actualizarApp({ forzar = false } = {}) {
   if (forzar) location.reload();
   return false;
 }
+/**
+ * Antes de pasar a la versión nueva se sube lo pendiente (si hay PC). Lo que no alcance a subir no se
+ * pierde: queda guardado en el celular y la versión nueva lo sube igual.
+ */
+async function recargarConCola() {
+  if (recargando) return;
+  recargando = true;
+  if (N.estado.pendientes && N.estado.token) {
+    toast('Versión nueva: primero subo lo pendiente…');
+    await Promise.race([N.sincronizar().catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
+  }
+  location.reload();
+}
 function vigilarVersion() {
   if (!navigator.serviceWorker) return;
   let habia = !!navigator.serviceWorker.controller;
@@ -244,11 +257,10 @@ function vigilarVersion() {
     if (enFormulario()) {
       $('#banda-version')?.remove();
       document.body.insertAdjacentHTML('beforeend', '<button id="banda-version" class="banda-version">Versión nueva lista · toca para actualizar</button>');
-      $('#banda-version').addEventListener('click', () => { recargando = true; location.reload(); });
+      $('#banda-version').addEventListener('click', () => recargarConCola());
       return;
     }
-    recargando = true;
-    location.reload();
+    recargarConCola();
   });
   // al volver a la app se busca versión nueva (además de la revisión normal del navegador)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {}); });
@@ -885,6 +897,12 @@ async function arrancar() {
   db.pedirPersistencia();
   N.escuchar((ev) => {
     pintarSync();
+    if (ev.tipo === 'sync' && ev.choques?.length) {
+      // dos personas cambiaron lo mismo: se avisa qué quedó (lo otro queda anotado en el Panel del PC)
+      const c = ev.choques[0];
+      const campo = { estado: 'el estado', monto: 'el valor', diagnostico: 'el diagnóstico', tecnico: 'el técnico', falla: 'la falla', fecha_estimada: 'la fecha de entrega', '(eliminado)': 'si se elimina' }[c.campo] || c.campo;
+      toast(`${c.numero || 'Un registro'}: otra persona cambió ${campo} al mismo tiempo. ${c.gano_celular ? 'Quedó lo tuyo' : 'Quedó lo del otro'}; lo demás se unió. Míralo en el Panel → Cambios que chocaron.`, 'error');
+    }
     if (ev.tipo === 'sync' && ev.llegaron?.length) {
       for (const o of ev.llegaron) RECIEN.set(o.id, Date.now());
       const o = ev.llegaron[0];

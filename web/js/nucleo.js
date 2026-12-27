@@ -264,9 +264,12 @@ export async function sincronizar() {
   estado.sincronizando = true; estado.error = '';
   avisar({ tipo: 'sync' });
   let subidos = 0, bajados = 0;
-  const llegaron = [];
+  const llegaron = [], choques = [];
   try {
     if (!estado.enLinea) await elegirServidor();
+    // Una sola vez (al pasar a la versión que une cambios): se baja todo del PC para que cada registro
+    // tenga guardado cómo está en el PC (_base). Lo que este celular tenga sin subir no se pisa.
+    if (!(await db.meta('con_base', false))) await db.ponerMeta('desde', 0);
     await subirArchivos();
     for (let vuelta = 0; vuelta < 50; vuelta++) {
       const desde = await db.meta('desde', 0);
@@ -300,9 +303,10 @@ export async function sincronizar() {
         const actual = await db.obtener(c.tabla, c.id);
         if (!puedeLimpiar(actual, c)) continue;
         const motivo = rechazos.get(c.tabla + '/' + c.id);
-        await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : { _subido: 1 }) });
+        await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : { _subido: 1, _base: c.datos }) });
       }
       subidos += enviados.length - rechazos.size;
+      if (Array.isArray(d.choques)) choques.push(...d.choques);
       const porTabla = {};
       for (const c of d.cambios) (porTabla[c.tabla] ||= []).push(c);
       for (const [t, cambios] of Object.entries(porTabla)) {
@@ -327,6 +331,7 @@ export async function sincronizar() {
       if (!d.mas && (quedan === 0 || enviados.length === 0 || vuelta > 3)) break;
     }
     estado.enLinea = true;
+    await db.ponerMeta('con_base', true);
     estado.ultimaSync = Date.now();
     await db.ponerMeta('ultimaSync', estado.ultimaSync);
   } catch (e) {
@@ -336,7 +341,7 @@ export async function sincronizar() {
   } finally {
     estado.sincronizando = false;
     await contarPendientes();
-    avisar({ tipo: 'sync', subidos, bajados, llegaron });
+    avisar({ tipo: 'sync', subidos, bajados, llegaron, choques });
     if (bajados) avisar({ tipo: 'datos' });
   }
 }

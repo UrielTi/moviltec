@@ -61,3 +61,12 @@ test('direcciones del PC: también se prueba el puerto de siempre si quedó en o
   assert.deepEqual(l, ['https://192.168.1.29:8783', 'https://pc.tail.ts.net:8783', 'https://192.168.1.29:8781', 'https://pc.tail.ts.net:8781']);
   assert.deepEqual(candidatosServidor('https://a:8781', '', []), ['https://a:8781']);
 });
+
+test('con _base no se pisa lo editado sin subir: el PC une los cambios', () => {
+  const local = { id: 'x', actualizado: 5, por: 'a', _sucio: 1, _base: { estado: 'recibido' }, estado: 'listo' };
+  assert.equal(decidirEntrante(local, { actualizado: 9, por: 'b' }), 'conservar');
+  const c = aCambio('ordenes', local);
+  assert.deepEqual(c.base, { estado: 'recibido' });
+  assert.equal(c.datos._base, undefined);
+  assert.deepEqual(aLocal({ id: 'x', actualizado: 9, por: 'b', datos: { estado: 'demorado' } })._base, { estado: 'demorado' });
+});

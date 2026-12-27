@@ -212,6 +212,10 @@ class Base:
                 self.con.execute(f"ALTER TABLE dispositivos ADD COLUMN {c} INTEGER NOT NULL DEFAULT 0")
         self.con.execute("CREATE TABLE IF NOT EXISTS traslados(codigo TEXT PRIMARY KEY, dispositivo TEXT NOT NULL, "
                          "datos TEXT NOT NULL, expira INTEGER NOT NULL, usado INTEGER NOT NULL DEFAULT 0)")
+        # un mismo celular puede tener más de un token: uno por cada dirección o app donde se abrió
+        # (Wi-Fi, Tailscale, ícono de inicio, navegador). Ninguno deja de servir al sumar otro.
+        self.con.execute("CREATE TABLE IF NOT EXISTS tokens(token_hash TEXT PRIMARY KEY, dispositivo TEXT NOT NULL, "
+                         "creado INTEGER NOT NULL)")
 
     def cerrar(self):
         self.con.close()
@@ -225,22 +229,48 @@ class Base:
                              (codigo, int(time.time()) + CODIGO_VIGENCIA_S))
         return codigo
 
-    def emparejar(self, codigo: str | None, nombre: str, local: bool = False) -> dict:
-        """Canjea un código de un solo uso por un dispositivo y su token. `local` = desde el PC."""
+    def _codigo_valido(self, codigo) -> sqlite3.Row:
+        fila = self.con.execute("SELECT * FROM codigos WHERE codigo=?", (str(codigo or ""),)).fetchone()
+        if not fila or fila["usado"] or fila["expira"] < time.time():
+            raise ErrorDatos("Código no válido o vencido. Genera uno nuevo en el PC.")
+        return fila
+
+    def codigo_usado(self, codigo: str) -> bool:
+        fila = self.con.execute("SELECT usado FROM codigos WHERE codigo=?", (str(codigo or ""),)).fetchone()
+        return not fila or bool(fila["usado"])
+
+    def elegibles(self, codigo: str) -> list[dict]:
+        """Con un código vigente: los celulares ya emparejados, para volver a ser uno de ellos."""
+        self._codigo_valido(codigo)
+        filas = self.con.execute("SELECT id, letra, nombre, ultimo_sync, ultima_ip FROM dispositivos "
+                                 "WHERE revocado=0 ORDER BY COALESCE(ultimo_sync, creado) DESC").fetchall()
+        return [{"id": f["id"], "letra": f["letra"], "nombre": f["nombre"], "ultimo_sync": f["ultimo_sync"]}
+                for f in filas if f["ultima_ip"] not in ("127.0.0.1", "::1")]
+
+    def emparejar(self, codigo: str | None, nombre: str, local: bool = False, dispositivo: str | None = None) -> dict:
+        """Canjea un código de un solo uso por un dispositivo y su token. `local` = desde el PC.
+        Con `dispositivo`, el celular vuelve a ser uno que ya estaba (misma letra y nombre, nada duplicado)."""
         nombre = (nombre or "").strip()[:40] or ("PC" if local else "Celular")
         with self._lock:
             if not local:
-                fila = self.con.execute("SELECT * FROM codigos WHERE codigo=?", (str(codigo or ""),)).fetchone()
-                if not fila or fila["usado"] or fila["expira"] < time.time():
-                    raise ErrorDatos("Código no válido o vencido. Genera uno nuevo en el PC.")
+                fila = self._codigo_valido(codigo)
                 self.con.execute("UPDATE codigos SET usado=1 WHERE codigo=?", (fila["codigo"],))
+                if dispositivo:
+                    dd = self.con.execute("SELECT * FROM dispositivos WHERE id=? AND revocado=0", (str(dispositivo),)).fetchone()
+                    if not dd:
+                        raise ErrorDatos("Ese celular ya no está conectado al PC. Emparéjalo como nuevo.")
+                    token = secrets.token_urlsafe(32)
+                    self.con.execute("INSERT INTO tokens(token_hash,dispositivo,creado) VALUES(?,?,?)",
+                                     (hash_token(token), dd["id"], ahora_ms()))
+                    return {"dispositivo": {"id": dd["id"], "letra": dd["letra"], "nombre": dd["nombre"]},
+                            "token": token, "reanudado": True}
             n = self.con.execute("SELECT COUNT(*) FROM dispositivos").fetchone()[0]
             letra = letra_para(n)
             disp_id = "d" + secrets.token_hex(6)
             token = secrets.token_urlsafe(32)
             self.con.execute(
-                "INSERT INTO dispositivos(id,letra,nombre,token_hash,creado) VALUES(?,?,?,?,?)",
-                (disp_id, letra, nombre, hash_token(token), ahora_ms()))
+                "INSERT INTO dispositivos(id,letra,nombre,token_hash,creado,ultima_ip) VALUES(?,?,?,?,?,?)",
+                (disp_id, letra, nombre, hash_token(token), ahora_ms(), "127.0.0.1" if local else None))
         return {"dispositivo": {"id": disp_id, "letra": letra, "nombre": nombre}, "token": token}
 
     def crear_traslado(self, disp_id: str, datos: dict) -> str:
@@ -262,16 +292,21 @@ class Base:
                 raise ErrorDatos("Este celular fue desconectado del PC. Empareja de nuevo.")
             token = secrets.token_urlsafe(32)
             self.con.execute("UPDATE traslados SET usado=1 WHERE codigo=?", (fila["codigo"],))
-            # el token viejo deja de servir: así nada nuevo se queda guardado en la dirección vieja
-            self.con.execute("UPDATE dispositivos SET token_hash=? WHERE id=?", (hash_token(token), d["id"]))
+            # el token viejo sigue sirviendo: si la dirección nueva falla (p. ej. en iPhone se abre en otra
+            # app), lo que haya en la vieja igual sube. La vieja queda marcada en el celular para no usarla.
+            self.con.execute("INSERT INTO tokens(token_hash,dispositivo,creado) VALUES(?,?,?)",
+                             (hash_token(token), d["id"], ahora_ms()))
         return {"dispositivo": {"id": d["id"], "letra": d["letra"], "nombre": d["nombre"]}, "token": token,
                 "datos": json.loads(fila["datos"])}
 
     def autenticar(self, token: str | None) -> dict | None:
         if not token:
             return None
-        fila = self.con.execute("SELECT * FROM dispositivos WHERE token_hash=? AND revocado=0",
-                                (hash_token(token),)).fetchone()
+        h = hash_token(token)
+        fila = self.con.execute("SELECT * FROM dispositivos WHERE token_hash=? AND revocado=0", (h,)).fetchone()
+        if not fila:
+            fila = self.con.execute("SELECT d.* FROM tokens t JOIN dispositivos d ON d.id=t.dispositivo "
+                                    "WHERE t.token_hash=? AND d.revocado=0", (h,)).fetchone()
         return dict(fila) if fila else None
 
     def revocar(self, disp_id: str) -> None:

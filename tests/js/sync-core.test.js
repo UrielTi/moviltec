@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gana, decidirEntrante, aCambio, aLocal, puedeLimpiar, nuevoId, numeroOrden, calcularDesfase, horaCorregida } from '../../web/js/sync-core.js';
+import { gana, decidirEntrante, aCambio, aLocal, puedeLimpiar, nuevoId, numeroOrden, calcularDesfase, horaCorregida, candidatosServidor } from '../../web/js/sync-core.js';
 
 test('gana la edición más nueva y el empate se decide por id de dispositivo', () => {
   assert.equal(gana({ actualizado: 2, por: 'a' }, { actualizado: 1, por: 'z' }), true);
@@ -54,4 +54,10 @@ test('números de orden por dispositivo', () => {
 test('corrige el reloj del celular con la hora del PC', () => {
   assert.equal(calcularDesfase(1000, 1200, 61100), 60000);
   assert.equal(horaCorregida(60000, 1000), 61000);
+});
+
+test('direcciones del PC: también se prueba el puerto de siempre si quedó en otro', () => {
+  const l = candidatosServidor('https://192.168.1.29:8783', 'https://192.168.1.29:8783', ['https://pc.tail.ts.net:8783']);
+  assert.deepEqual(l, ['https://192.168.1.29:8783', 'https://pc.tail.ts.net:8783', 'https://192.168.1.29:8781', 'https://pc.tail.ts.net:8781']);
+  assert.deepEqual(candidatosServidor('https://a:8781', '', []), ['https://a:8781']);
 });

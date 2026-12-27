@@ -125,10 +125,35 @@ async function pedir(ruta, opciones = {}, espera = 10000) {
   } finally { clearTimeout(t); }
 }
 
-export async function emparejar(codigo, nombre, local = false) {
+/** Con el código del QR: los celulares que ya estaban emparejados (para volver a ser uno de ellos). */
+export async function elegibles(codigo) {
+  try {
+    const r = await fetch('/api/emparejar/elegir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo }), cache: 'no-store' });
+    return r.ok ? (await r.json()).dispositivos || [] : [];
+  } catch { return []; }
+}
+
+/**
+ * Al volver a ser un celular que ya existía, la numeración sigue donde iba: se mira el número
+ * más alto con su letra en lo que bajó del PC (A-0007 → el próximo es A-0008).
+ */
+export async function ajustarContadores() {
+  const letra = estado.dispositivo?.letra;
+  if (!letra) return;
+  const cfg = await config();
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [tabla, k, pref] of [['ordenes', 'contador_orden', cfg.prefijo || ''], ['ventas', 'contador_venta', 'V'], ['catalogo', 'contador_catalogo', 'C']]) {
+    const re = new RegExp('^' + escRe(pref + letra) + '-(\\d+)$');
+    let max = 0;
+    for (const x of await db.todos(tabla)) { const m = re.exec(String(x.numero || '')); if (m) max = Math.max(max, Number(m[1])); }
+    if (max > (await db.meta(k, 0))) await db.ponerMeta(k, max);
+  }
+}
+
+export async function emparejar(codigo, nombre, local = false, dispositivo = null) {
   const r = await fetch(local ? '/api/emparejar-local' : '/api/emparejar', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ codigo, nombre }),
+    body: JSON.stringify({ codigo, nombre, ...(dispositivo ? { dispositivo } : {}) }),
   });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || 'No se pudo emparejar');
@@ -140,7 +165,8 @@ export async function emparejar(codigo, nombre, local = false) {
   estado.token = d.token;
   estado.servidor = location.origin;
   avisar({ tipo: 'emparejado' });
-  sincronizar();
+  if (d.reanudado) sincronizar().then(ajustarContadores);
+  else sincronizar();
   return d.dispositivo;
 }
 

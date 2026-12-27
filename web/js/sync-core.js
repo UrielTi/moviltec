@@ -49,6 +49,11 @@ export function candidatosServidor(actual, origen, avisadas = []) {
     const v = String(s || '').replace(/\/+$/, '');
     if (/^https?:\/\/[^/]+$/i.test(v) && !out.includes(v)) out.push(v);
   }
+  // si el PC alguna vez quedó en otro puerto (Moviltec abierto dos veces), también se prueba el de siempre
+  for (const v of [...out]) {
+    const m = /^https:\/\/([^/:]+)(?::(\d+))?$/i.exec(v);
+    if (m && m[2] && m[2] !== '8781' && !out.includes(`https://${m[1]}:8781`)) out.push(`https://${m[1]}:8781`);
+  }
   return out;
 }
 

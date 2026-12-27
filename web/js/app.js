@@ -830,20 +830,42 @@ function vistaEmparejar() {
       ${!window.isSecureContext ? '<p class="alerta-caja">Esta página no está en modo seguro (HTTPS). Instala el certificado del taller y abre el enlace https del QR para poder trabajar sin conexión.</p>' : ''}
       <form id="f-emp" class="pila">
         ${esPC ? '' : `<label class="lbl">Código de 6 dígitos (está en el PC)<input class="campo grande" name="codigo" inputmode="numeric" pattern="\\d{6}" maxlength="6" value="${esc(codigo)}" required autocomplete="one-time-code"></label>`}
-        <label class="lbl">Nombre de este ${esPC ? 'equipo' : 'celular'}<input class="campo" name="nombre" placeholder="${esPC ? 'PC del mostrador' : 'Celular de Ana'}" maxlength="40"></label>
-        <button class="btn">Emparejar</button>
+        <div id="emp-elegir"></div>
+        <label class="lbl" id="emp-nombre">Nombre de este ${esPC ? 'equipo' : 'celular'}<input class="campo" name="nombre" placeholder="${esPC ? 'PC del mostrador' : 'Celular de Ana'}" maxlength="40"></label>
+        <button class="btn" type="submit">Emparejar</button>
       </form>
       ${ios && !navigator.standalone ? '<p class="sec chico">En iPhone: toca <b>Compartir → Agregar a inicio</b> (en iPad, el ícono de compartir está arriba a la derecha), abre Moviltec desde el ícono y escribe aquí el código. Así la app queda instalada y funciona sin conexión.</p>' : ''}
     </div>`;
+  // Si este celular ya estaba emparejado (se abrió en otra dirección, otro navegador o se borró la app),
+  // se elige quién es: sigue con su misma letra y numeración y no queda repetido en el Panel.
+  let elegido = null;
+  const pintarElegir = async (cod) => {
+    if (esPC || !/^\d{6}$/.test(cod)) return;
+    const lista = await N.elegibles(cod);
+    const caja = $('#emp-elegir');
+    if (!caja || !lista.length) return;
+    caja.innerHTML = `<p class="lbl">¿Este celular ya estaba conectado? Toca su nombre y sigue igual que antes:</p>
+      <div class="chips">${lista.map((x) => `<button type="button" class="chip" data-disp="${esc(x.id)}"><b>${esc(x.letra)}</b>&nbsp;· ${esc(x.nombre)}${x.ultimo_sync ? `&nbsp;<small class="sec">${esc(tiempoRelativo(x.ultimo_sync))}</small>` : ''}</button>`).join('')}
+      <button type="button" class="chip on" data-disp="">Es nuevo</button></div>`;
+    caja.onclick = (e) => {
+      const c = e.target.closest('[data-disp]');
+      if (!c) return;
+      elegido = c.dataset.disp || null;
+      $$('[data-disp]', caja).forEach((x) => x.classList.toggle('on', x === c));
+      $('#emp-nombre').hidden = !!elegido;
+    };
+  };
+  pintarElegir(codigo);
+  $('#f-emp [name=codigo]')?.addEventListener('input', (e) => pintarElegir(e.target.value.trim()));
   $('#f-emp').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target));
-    const b = ev.target.querySelector('button');
+    const b = ev.target.querySelector('button[type=submit]');
     b.disabled = true; b.textContent = 'Emparejando…';
     try {
-      const d = await N.emparejar(f.codigo, f.nombre, esPC);
+      const d = await N.emparejar(f.codigo, f.nombre, esPC, elegido);
       history.replaceState(null, '', '/#/');
-      toast(`Listo: este dispositivo es la letra ${d.letra}`, 'ok');
+      toast(elegido ? `Listo: sigues como ${d.nombre} (letra ${d.letra})` : `Listo: este dispositivo es la letra ${d.letra}`, 'ok');
       router();
     } catch (er) {
       toast(er.message.includes('fetch') ? 'No se ve el PC. Revisa que estés en el Wi-Fi del taller.' : er.message, 'error');

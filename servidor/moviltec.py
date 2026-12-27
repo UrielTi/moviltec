@@ -17,6 +17,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,7 +33,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 WEB = RAIZ / "web"
 PUERTO_HTTP, PUERTO_HTTPS = 8780, 8781
 MAX_CUERPO = 12 * 1024 * 1024
-VERSION = "1.7.9"
+VERSION = "1.8.0"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
@@ -142,7 +143,8 @@ class Estado:
         return self.actualizacion
 
     def codigo_vigente(self) -> str:
-        if not self.codigo or time.time() - self.codigo_hora > 10 * 60:
+        # el código es de un solo uso: si ya lo usó un celular, el QR del Panel trae uno nuevo
+        if not self.codigo or time.time() - self.codigo_hora > 10 * 60 or self.base.codigo_usado(self.codigo):
             self.codigo = self.base.nuevo_codigo()
             self.codigo_hora = time.time()
         return self.codigo
@@ -189,7 +191,28 @@ def crear_manejador(est: Estado):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def parse_request(self):
+            self._cuerpo_leido = False   # una misma conexión atiende varias peticiones
+            return super().parse_request()
+
+        def _descartar_cuerpo(self) -> None:
+            """La conexión se reutiliza (keep-alive): si se responde sin leer lo que mandó el celular (p. ej.
+            un 401 a /api/sync), esos bytes quedarían pegados a la petición siguiente y la dañarían
+            (página de error 501, service worker que no se instala). Se leen y se botan."""
+            if getattr(self, "_cuerpo_leido", False):
+                return
+            self._cuerpo_leido = True
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n > MAX_CUERPO:
+                self.close_connection = True
+            elif n > 0:
+                self.rfile.read(n)
+
         def _json(self, codigo: int, obj) -> None:
+            self._descartar_cuerpo()
             cuerpo = json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(codigo)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -214,7 +237,10 @@ def crear_manejador(est: Estado):
         def _cuerpo(self) -> bytes:
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_CUERPO:
+                self._cuerpo_leido = True
+                self.close_connection = True
                 raise ErrorDatos("archivo demasiado grande")
+            self._cuerpo_leido = True
             return self.rfile.read(n) if n else b""
 
         def _cuerpo_json(self) -> dict:
@@ -302,7 +328,10 @@ def crear_manejador(est: Estado):
             try:
                 if p == "/api/emparejar":
                     d = self._cuerpo_json()
-                    return self._json(200, est.base.emparejar(d.get("codigo"), d.get("nombre", "")))
+                    return self._json(200, est.base.emparejar(d.get("codigo"), d.get("nombre", ""), dispositivo=d.get("dispositivo")))
+                if p == "/api/emparejar/elegir":
+                    d = self._cuerpo_json()
+                    return self._json(200, {"dispositivos": est.base.elegibles(d.get("codigo"))})
                 if p == "/api/emparejar-local":
                     if not self._es_local():
                         return self._json(403, {"error": "Solo desde el PC"})
@@ -397,6 +426,10 @@ def crear_manejador(est: Estado):
             codigo = est.codigo_vigente()
             esquema, puerto = ("https", est.puerto_https) if est.https else ("http", est.puerto_http)
             urls = [f"{esquema}://{ip}:{puerto}/?emparejar={codigo}" for ip in ips]
+            if est.remoto_listo():
+                # Tailscale primero: su nombre no cambia aunque el router le dé otra IP al PC, sirve en el
+                # taller y afuera, y su certificado es público (la app funciona sin conexión sin instalar nada)
+                urls.insert(0, f"https://{est.remoto['nombre']}:{est.puerto_https}/?emparejar={codigo}")
             qr = ""
             try:
                 import segno
@@ -449,6 +482,15 @@ def _escuchar(manejador, puerto: int, max_intentos: int = 20, esperar: float = 0
     raise OSError(f"No hay puertos libres desde {puerto}")
 
 
+def ya_abierto(puerto: int) -> bool:
+    """¿Hay un Moviltec atendiendo ya en este PC?"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{puerto}/api/info", timeout=2) as r:
+            return "version" in json.loads(r.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def iniciar(carpeta_datos: Path, puerto_http: int = PUERTO_HTTP, puerto_https: int = PUERTO_HTTPS,
             usar_https: bool = True, esperar_puertos: float = 0,
             revisar_remoto: bool = True) -> tuple[Estado, list[ServidorHilos]]:
@@ -498,12 +540,21 @@ def main():
     ap.add_argument("--sin-navegador", action="store_true")
     ap.add_argument("--sin-https", action="store_true")
     a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     marca = Path(a.datos) / ".reiniciando"          # viene de una actualización: no abrir otra pestaña
     reinicio = marca.exists()
     marca.unlink(missing_ok=True)
-    est, servidores = iniciar(Path(a.datos), usar_https=not a.sin_https, esperar_puertos=15 if reinicio else 0)
+    if not reinicio and ya_abierto(PUERTO_HTTP):
+        print("Moviltec ya está abierto en este PC. Usa esa ventana (no hace falta abrirlo dos veces).")
+        if not a.sin_navegador:
+            webbrowser.open(f"http://127.0.0.1:{PUERTO_HTTP}/admin")
+        time.sleep(4)
+        return
+    # si el puerto está ocupado, se espera a que se libere: cambiar de puerto deja a los celulares sin el PC
+    est, servidores = iniciar(Path(a.datos), usar_https=not a.sin_https, esperar_puertos=15 if reinicio else 30)
+    if est.puerto_http != PUERTO_HTTP or (est.https and est.puerto_https != PUERTO_HTTPS):
+        print("AVISO: otro programa ocupa el puerto de Moviltec. Los celulares no verán el PC hasta cerrarlo y abrir Moviltec otra vez.")
     ips = ips_locales()
-    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     print(f"Moviltec {VERSION} funcionando")
     print(f"  Panel del PC:    http://127.0.0.1:{est.puerto_http}/admin")
     print(f"  App en este PC:  http://127.0.0.1:{est.puerto_http}/")

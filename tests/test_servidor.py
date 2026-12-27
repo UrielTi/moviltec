@@ -87,6 +87,19 @@ class PruebasServidor(unittest.TestCase):
         cls.est.base.cerrar()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_respuesta_sin_leer_el_cuerpo_no_dana_la_conexion(self):
+        # un celular desconectado manda /api/sync, recibe 401 y en la misma conexión pide /sw.js
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.est.puerto_http, timeout=5)
+        cuerpo = json.dumps({"desde": 13, "cambios": [], "pendientes": {"ingresos": 0, "total": 0}})
+        c.request("POST", "/api/sync", body=cuerpo, headers={"Content-Type": "application/json", "Authorization": "Bearer malo"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.request("GET", "/sw.js")
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        c.close()
+
     def post(self, ruta, cuerpo):
         req = urllib.request.Request(self.url + ruta, data=json.dumps(cuerpo).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})
@@ -461,19 +474,35 @@ class PruebasDatos(unittest.TestCase):
             base.sincronizar(andrew, 0, [], pendientes={"ingresos": "x", "total": -5})
             yo = [d for d in base.equipo() if d["id"] == andrew["id"]][0]
             self.assertEqual((yo["pend_ingresos"], yo["pend_total"]), (0, 0))
-            # pasa a la dirección nueva: mismo celular, token nuevo, el viejo deja de servir
+            # pasa a la dirección nueva: mismo celular, token nuevo; el viejo sigue sirviendo por si la nueva falla
             codigo = base.crear_traslado(andrew["id"], {"contadores": {"contador_orden": 7}})
             r = base.usar_traslado(codigo)
             self.assertEqual(r["dispositivo"]["id"], andrew["id"])
             self.assertEqual(r["dispositivo"]["letra"], andrew["letra"])
             self.assertEqual(r["datos"]["contadores"]["contador_orden"], 7)
-            self.assertIsNone(base.autenticar(em["token"]))
+            self.assertEqual(base.autenticar(em["token"])["id"], andrew["id"])
             self.assertEqual(base.autenticar(r["token"])["id"], andrew["id"])
             with self.assertRaises(ErrorDatos):   # un solo uso
                 base.usar_traslado(codigo)
             with self.assertRaises(ErrorDatos):
                 base.usar_traslado("inventado")
             self.assertIsNotNone(pc)
+            # volver a escanear el QR en otra dirección: se elige el mismo celular, nada duplicado
+            cod = base.nuevo_codigo()
+            nombres = [x["nombre"] for x in base.elegibles(cod)]
+            self.assertIn(andrew["nombre"], nombres)
+            self.assertNotIn(pc["id"], [x["id"] for x in base.elegibles(cod)])   # el PC no sale en la lista
+            otra = base.emparejar(cod, "", dispositivo=andrew["id"])
+            self.assertTrue(otra["reanudado"])
+            self.assertEqual(otra["dispositivo"]["letra"], andrew["letra"])
+            self.assertEqual(base.autenticar(otra["token"])["id"], andrew["id"])
+            self.assertEqual(base.autenticar(r["token"])["id"], andrew["id"])   # los demás tokens siguen
+            antes = len(base.dispositivos())
+            self.assertEqual(len(base.dispositivos()), antes)
+            with self.assertRaises(ErrorDatos):   # el código ya se usó
+                base.elegibles(cod)
+            base.revocar(andrew["id"])
+            self.assertIsNone(base.autenticar(otra["token"]))   # desconectar en el Panel corta todos sus tokens
             base.cerrar()
             Base(tmp / "x.db").cerrar()   # abrir otra vez una base ya migrada no falla
         finally:

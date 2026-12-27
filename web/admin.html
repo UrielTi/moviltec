@@ -83,10 +83,11 @@
   <div class="col">
     <section class="caja">
       <h2>Emparejar un celular</h2>
-      <ol class="pasos">
+      <ol class="pasos" id="pasos">
         <li>Conecta el celular al <b>mismo Wi-Fi</b> que este PC.</li>
         <li id="paso-cert">Solo la primera vez: instala el certificado del taller (QR de abajo).</li>
         <li>Escanea este QR con la cámara y toca <b>Emparejar</b>.</li>
+        <li>Si ese celular <b>ya estaba conectado</b> antes, toca su nombre en la lista: sigue igual, sin quedar repetido.</li>
       </ol>
       <div class="qr" id="qr"></div>
       <div class="codigo" id="codigo">······</div>
@@ -138,6 +139,13 @@ async function cargar(post = false) {
   document.getElementById('qr').innerHTML = d.qr_svg ? `<img alt="QR" src="${d.qr_svg}" style="width:260px;height:260px">` : '<p style="color:#111">Sin red local</p>';
   document.getElementById('codigo').textContent = d.codigo;
   document.getElementById('url').textContent = d.urls[0] || 'No se encontró una IP de red local. Conecta el PC al Wi-Fi.';
+  if (d.remoto?.listo) {
+    // el QR lleva la dirección de Tailscale: no cambia nunca y sirve en el taller y afuera
+    document.getElementById('pasos').innerHTML = '<li>En el celular, abre <b>Tailscale</b> y déjalo <b>conectado</b> (la misma cuenta del PC).</li>'
+      + '<li>Escanea este QR con la cámara. Este enlace sirve <b>en el taller y afuera</b>, y no cambia aunque el PC se apague.</li>'
+      + '<li>Si ese celular <b>ya estaba conectado</b>, toca su nombre en la lista: sigue igual, sin quedar repetido.</li>'
+      + '<li>Guárdalo en la pantalla de inicio (Compartir → Agregar a inicio) y ábrelo siempre desde ese ícono.</li>';
+  }
   document.getElementById('qr-cert').innerHTML = d.qr_instalar_svg ? `<img alt="QR" src="${d.qr_instalar_svg}" style="width:150px;height:150px">` : '';
   document.getElementById('url-cert').textContent = d.url_instalar;
   if (!d.https) {

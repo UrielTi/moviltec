@@ -116,6 +116,11 @@ class ErrorDatos(ValueError):
     pass
 
 
+class VersionVieja(ErrorDatos):
+    """Un celular manda un registro que otro ya cambió, sin decir qué tenía antes (versión vieja de la
+    app o editado antes de actualizarla). No se deja pisar lo del PC."""
+
+
 def _num(d: dict, campo: str):
     v = d.get(campo)
     if v is None or v == "":
@@ -404,12 +409,17 @@ class Base:
             # versión nueva más reciente que las dos: así les llega a todos, también al que mandó
             act = max(act, ex["actualizado"] + 1)
             datos, borrado = final, final_borrado
+        elif ex and ex["por"] != por and tabla != "deudas":
+            # Sin base no se sabe qué cambió este celular: si se aplicara entero podría devolver el registro
+            # a como estaba antes (p. ej. una orden entregada que vuelve a "Listo" con el abono viejo).
+            # Queda lo del PC; lo distinto de este celular se anota en el Panel y el celular recibe lo del PC.
+            ex_datos = json.loads(ex["datos"])
+            if _mismo(ex_datos, datos) and borrado == ex["borrado"]:
+                return "ignorado"
+            self._anotar_choques(_diferencias(ex_datos, datos, gana_celular=False), ahora, tabla, rid,
+                                 ex_datos.get("numero"), por, ex["por"], choques_sync)
+            raise VersionVieja("Otro celular ya lo había cambiado. Quedó lo del PC; lo de este celular está en el Panel (Cambios que chocaron).")
         elif ex and (act, por) <= (ex["actualizado"], ex["por"]):
-            # celular sin versión que une cambios: queda lo más nuevo; lo de este celular se anota
-            if ex["por"] != por and not tabla == "deudas":
-                ex_datos = json.loads(ex["datos"])
-                self._anotar_choques(_diferencias(ex_datos, datos, gana_celular=False), ahora, tabla, rid,
-                                     ex_datos.get("numero"), por, ex["por"], choques_sync)
             return "ignorado"  # ya está esta versión o una más nueva
         seq = self.seq_actual() + 1
         self.con.execute(
@@ -442,6 +452,7 @@ class Base:
     def sincronizar(self, disp: dict, desde: int, cambios: list, ip: str = "", pendientes: dict | None = None) -> dict:
         ahora = ahora_ms()
         choques_sync: list[dict] = []
+        devolver: list[tuple[str, str]] = []   # registros que el celular tiene viejos: se le mandan del PC
         resultado = {"nuevo": 0, "actualizado": 0, "ignorado": 0}
         rechazados = []
         por_tabla: dict[str, int] = {}
@@ -457,6 +468,8 @@ class Base:
                     except ErrorDatos as e:
                         rechazados.append({"tabla": (c or {}).get("tabla"), "id": (c or {}).get("id"),
                                            "motivo": str(e)})
+                        if isinstance(e, VersionVieja):
+                            devolver.append((c["tabla"], c["id"]))
                 self.con.execute("COMMIT")
             except Exception:
                 self.con.execute("ROLLBACK")
@@ -478,6 +491,14 @@ class Base:
                     continue
                 salida.append({"tabla": f["tabla"], "id": f["id"], "datos": datos, "actualizado": f["actualizado"],
                                "por": f["por"], "borrado": bool(f["borrado"]), "seq": f["seq"]})
+            ya = {(x["tabla"], x["id"]) for x in salida}
+            for t, rid in devolver:
+                if (t, rid) in ya:
+                    continue
+                f = self.con.execute("SELECT * FROM registros WHERE tabla=? AND id=?", (t, rid)).fetchone()
+                if f:
+                    salida.append({"tabla": t, "id": rid, "datos": json.loads(f["datos"]), "actualizado": f["actualizado"],
+                                   "por": f["por"], "borrado": bool(f["borrado"]), "seq": f["seq"]})
             aplicados = resultado["nuevo"] + resultado["actualizado"]
             self.con.execute(
                 "UPDATE dispositivos SET ultimo_sync=?, ultima_ip=?, total_subidos=total_subidos+? WHERE id=?",

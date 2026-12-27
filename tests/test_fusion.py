@@ -98,9 +98,22 @@ class PruebasSyncConBase(unittest.TestCase):
         self.assertEqual((ch["numero"], ch["campo"], ch["ganador"], ch["perdido"], ch["gano"], ch["perdio"]),
                          ("A-0001", "monto", 350000, 280000, "Celular", "iPad"))
 
-    def test_celular_viejo_sin_base_sigue_funcionando(self):
-        r = self.b.sincronizar(self.cel, 0, [{"tabla": "ordenes", "id": "Aord1", "actualizado": 5000, "por": "x",
-                                              "datos": {**ORDEN, "estado": "listo"}}])
+    def test_celular_viejo_no_devuelve_un_registro_a_como_estaba(self):
+        # G-0001: se entregó en el iPad; un celular con la app vieja manda su copia de cuando estaba "Listo"
+        self.b.sincronizar(self.ipad, 0, [{"tabla": "ordenes", "id": "Aord1", "actualizado": 2000, "por": "x",
+                                           "datos": {**ORDEN, "estado": "entregado", "abono": 300000}, "base": ORDEN}])
+        r = self.b.sincronizar(self.cel, 0, [{"tabla": "ordenes", "id": "Aord1", "actualizado": 9000, "por": "x",
+                                              "datos": {**ORDEN, "estado": "listo", "tecnico": "Ciro"}}])
+        datos, _ = self.actual()
+        self.assertEqual((datos["estado"], datos["abono"]), ("entregado", 300000))     # no se pisó
+        self.assertEqual(len(r["rechazados"]), 1)
+        self.assertTrue(any(c["id"] == "Aord1" and c["datos"]["estado"] == "entregado" for c in r["cambios"]))  # le llega lo del PC
+        campos = {c["campo"]: c["perdido"] for c in self.b.choques()}
+        self.assertEqual(campos.get("tecnico"), "Ciro")                                   # lo suyo queda anotado
+
+    def test_sin_base_el_mismo_celular_sigue_editando_lo_suyo(self):
+        r = self.b.sincronizar(self.ipad, 0, [{"tabla": "ordenes", "id": "Aord1", "actualizado": 5000, "por": "x",
+                                               "datos": {**ORDEN, "estado": "listo"}}])
         self.assertEqual(r["resultado"]["actualizado"], 1)
         self.assertEqual(self.actual()[0]["estado"], "listo")
 

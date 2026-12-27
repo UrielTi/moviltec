@@ -53,21 +53,26 @@ class Cliente:
         prev = self.local.get((tabla, rid))
         act = cuando or max(int(time.time() * 1000), (prev["actualizado"] + 1) if prev else 0)
         self.local[(tabla, rid)] = {"tabla": tabla, "id": rid, "datos": datos, "actualizado": act,
-                                    "por": self.disp["id"], "borrado": borrado, "_sucio": True}
+                                    "por": self.disp["id"], "borrado": borrado, "_sucio": True,
+                                    **({"_base": prev["_base"]} if prev and "_base" in prev else {})}
 
     def sincronizar(self):
-        enviados = [{k: v for k, v in r.items() if k != "_sucio"} for r in self.local.values() if r["_sucio"]]
+        # como la app: cada cambio lleva cómo estaba en el PC antes de editarlo (base)
+        enviados = [{**{k: v for k, v in r.items() if not k.startswith("_")}, **({"base": r["_base"]} if "_base" in r else {})}
+                    for r in self.local.values() if r["_sucio"]]
         st, d = self.pedir("POST", "/api/sync", {"desde": self.desde, "cambios": enviados})
         assert st == 200, d
         for c in enviados:
             r = self.local[(c["tabla"], c["id"])]
             if r["actualizado"] == c["actualizado"]:
                 r["_sucio"] = False
+                r["_base"] = c["datos"]
         for c in d["cambios"]:
             k = (c["tabla"], c["id"])
             loc = self.local.get(k)
-            if loc is None or not loc["_sucio"] or (c["actualizado"], c["por"]) > (loc["actualizado"], loc["por"]):
-                self.local[k] = {**{x: c[x] for x in ("tabla", "id", "datos", "actualizado", "por", "borrado")}, "_sucio": False}
+            if loc is None or not loc["_sucio"] or "_base" not in loc:
+                self.local[k] = {**{x: c[x] for x in ("tabla", "id", "datos", "actualizado", "por", "borrado")},
+                                 "_sucio": False, "_base": c["datos"]}
         self.desde = d["hasta"]
         return d
 
@@ -241,8 +246,8 @@ class PruebasServidor(unittest.TestCase):
         a.guardar("ordenes", rid, orden(estado="en_reparacion"), cuando=2_000)
         b.guardar("ordenes", rid, orden(estado="listo"), cuando=3_000)
         b.sincronizar()
-        d = a.sincronizar()  # A llega tarde con una edición más vieja
-        self.assertEqual(d["resultado"]["ignorado"], 1)
+        d = a.sincronizar()  # A llega tarde con una edición más vieja del mismo dato: queda la de B y se anota
+        self.assertEqual([c["campo"] for c in d["choques"]], ["estado"])
         self.assertEqual(self.est.base.registro("ordenes", rid)["datos"]["estado"], "listo")
         self.assertEqual(a.local[("ordenes", rid)]["datos"]["estado"], "listo", "A se corrige con la versión del PC")
         b.sincronizar()
@@ -254,8 +259,8 @@ class PruebasServidor(unittest.TestCase):
         a.guardar("ordenes", rid, orden(estado="diagnostico"), cuando=5_000)
         b.guardar("ordenes", rid, orden(estado="en_reparacion"), cuando=5_000)
         a.sincronizar(); b.sincronizar(); a.sincronizar()
-        ganador = max(a.disp["id"], b.disp["id"])
-        esperado = "diagnostico" if ganador == a.disp["id"] else "en_reparacion"
+        # B nunca vio la versión de A (sin base): no la pisa; lo de B queda anotado y todos quedan iguales
+        esperado = "diagnostico"
         self.assertEqual(self.est.base.registro("ordenes", rid)["datos"]["estado"], esperado)
         self.assertEqual(a.local[("ordenes", rid)]["datos"]["estado"], esperado)
         self.assertEqual(b.local[("ordenes", rid)]["datos"]["estado"], esperado)

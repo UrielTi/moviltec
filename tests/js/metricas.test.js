@@ -299,3 +299,20 @@ test('quitar un abono mal registrado sí baja el abono de la orden', () => {
   assert.equal(Mt.abonoTrasQuitar(170000, ev, ev[1]), 120000);
   assert.equal(Mt.abonoTrasQuitar(50000, [], { id: 'x', pago_monto: 50000 }), 0);
 });
+
+test('G-0001: el historial dice entregado pero una copia vieja lo dejó en Listo', () => {
+  const o = { id: 'g1', estado: 'listo', abono: 120000, monto: 300000 };
+  const ev = [
+    { id: 'p', orden_id: 'g1', tipo: 'pago', pago_monto: 120000, fecha: 1 },
+    { id: 'l', orden_id: 'g1', tipo: 'estado', estado: 'listo', fecha: 2 },
+    { id: 'n', orden_id: 'g1', tipo: 'estado', estado: 'entregado', pago_monto: 180000, pago_metodo: 'Nu', fecha: 3 },
+    { id: 'c', orden_id: 'g1', tipo: 'estado', estado: 'entregado', pago_monto: 180000, fecha: 4, pago_anulado: true, entrega_duplicada: true },
+    { id: 'q', orden_id: 'g1', tipo: 'pago_quitado', fecha: 5 },
+  ];
+  const r = Mt.entregaSinReflejar(o, ev);
+  assert.equal(r.entrega.id, 'n');
+  assert.equal(r.abono, 300000);
+  assert.equal(Mt.entregaSinReflejar({ ...o, estado: 'entregado' }, ev), null);
+  // si después de entregar se hizo un reingreso o se restauró, no se toca
+  assert.equal(Mt.entregaSinReflejar(o, [...ev, { orden_id: 'g1', tipo: 'restaurado', fecha: 6 }]), null);
+});

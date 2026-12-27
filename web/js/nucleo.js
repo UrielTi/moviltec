@@ -301,8 +301,12 @@ export async function sincronizar() {
       const rechazos = new Map(d.rechazados.map((x) => [x.tabla + '/' + x.id, x.motivo]));
       for (const c of enviados) {
         const actual = await db.obtener(c.tabla, c.id);
-        if (!puedeLimpiar(actual, c)) continue;
         const motivo = rechazos.get(c.tabla + '/' + c.id);
+        if (!puedeLimpiar(actual, c)) {
+          // se editó mientras subía: esa edición fue sobre lo que se mandó (esa es su base)
+          if (actual && !motivo) await db.poner(c.tabla, { ...actual, _base: c.datos });
+          continue;
+        }
         await db.poner(c.tabla, { ...actual, _sucio: 0, ...(motivo ? { _rechazo: motivo } : { _subido: 1, _base: c.datos }) });
       }
       subidos += enviados.length - rechazos.size;

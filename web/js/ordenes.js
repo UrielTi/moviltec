@@ -12,7 +12,7 @@ import { dibujador, mostrar as mostrarPatron } from './patron.js';
 import { panelFirma } from './firma.js';
 import { clavePIN, titulo } from './app.js';
 import { formRepuesto, listaRepuestos, activarLista } from './repuestos.js';
-import { margenOrden, pagoVigente, entregasDobles, abonoTrasQuitar } from './metricas.js';
+import { margenOrden, pagoVigente, entregasDobles, abonoTrasQuitar, entregaSinReflejar } from './metricas.js';
 
 const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
 const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo', 'Google Pixel'];
@@ -460,6 +460,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   const mg = margenOrden(o, reps);
   const conInversion = reps.length || (o.invertido != null && o.invertido !== '');
   const dobles = entregasDobles(eventos).get(id) || [];
+  const sinReflejar = entregaSinReflejar(o, eventos);
   const conPago = eventos.filter((e) => Number(e.pago_monto) > 0 && !e.borrado).sort((a, b) => a.fecha - b.fecha);
   const filaPago = (e) => `<li class="${e.pago_anulado ? 'pago-quitado' : ''}"><span><span><b>${esc(M.pesos(e.pago_monto))}</b> · ${esc(e.pago_metodo || 'Efectivo')}</span><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}${e.pago_anulado ? ' · Quitado: ' + esc(e.pago_anulado_motivo || '') : ''}</small></span>${e.pago_anulado ? '' : `<button type="button" class="btn sec chico peligro" data-quitar="${esc(e.id)}">Quitar</button>`}</li>`;
 
@@ -481,10 +482,15 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <button class="btn" id="b-estado">Cambiar estado</button>
       <button class="btn sec" id="b-msg">${icono('wa')} Mensaje</button>
     </div>`}
-    ${M.ESTADOS_ABIERTOS.includes(o.estado) || M.esListo(o.estado) ? `<button class="btn ${M.esListo(o.estado) ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
+    ${!sinReflejar && (M.ESTADOS_ABIERTOS.includes(o.estado) || M.esListo(o.estado)) ? `<button class="btn ${M.esListo(o.estado) ? '' : 'sec'}" id="b-entregar">Entregar y registrar pago</button>` : ''}
     ${o.estado === 'entregado' ? `<button class="btn sec" id="b-reingreso">${icono('tecnico')} Reingreso por garantía</button>` : ''}
     ${o.reingreso_id ? `<a class="btn sec" href="#/orden/${esc(o.reingreso_id)}">Ver el reingreso ${esc(o.reingreso_numero || '')}</a>` : ''}
     ${o.estado === 'entregado' && o.pago_final ? `<p class="sec chico centro">Pagado ${esc(M.pesos(o.pago_final.monto))} en ${esc(o.pago_final.metodo)} · ${esc(M.fecha(o.entregado_en))}</p>` : ''}
+    ${sinReflejar ? `<div class="caja-doble">
+      <b>${icono('avisos')} Este equipo ya se entregó</b>
+      <p>El historial dice que se entregó el ${esc(M.fecha(sinReflejar.entrega.fecha))}${sinReflejar.entrega.autor ? ' (' + esc(sinReflejar.entrega.autor) + ')' : ''}${pagoVigente(sinReflejar.entrega) ? ` con pago de ${esc(M.pesos(sinReflejar.entrega.pago_monto))} en ${esc(sinReflejar.entrega.pago_metodo || 'Efectivo')}` : ''}, pero aparece como “${esc(M.ESTADOS[o.estado] || o.estado)}”. Pasó porque otro celular mandó una copia vieja.</p>
+      <button type="button" class="btn" id="b-corregir">Corregir: dejarlo entregado${sinReflejar.abono !== (Number(o.abono) || 0) ? ' · abono ' + esc(M.pesos(sinReflejar.abono)) : ''}</button>
+    </div>` : ''}
     ${dobles.length ? `<div class="caja-doble">
       <b>${icono('avisos')} Se entregó ${dobles.length} veces</b>
       <p>Dos celulares registraron la entrega (uno estaba sin conexión). Revisa cuál pago es el de verdad y quita el otro: deja de sumar en métricas y en el cierre.</p>
@@ -613,6 +619,20 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     if (!b) return;
     const e = eventos.find((x) => x.id === b.dataset.quitar);
     if (e && (await quitarPago(id, e, !!b.dataset.doble))) vistaOrden(el, id);
+  });
+  $('#b-corregir', el)?.addEventListener('click', async () => {
+    const actual = await db.obtener('ordenes', id);
+    const evs = (await N.lista('eventos')).filter((e) => e.orden_id === id);
+    const r = entregaSinReflejar(actual, evs);
+    if (!r) return vistaOrden(el, id);
+    const e = r.entrega, quien = N.estado.dispositivo?.nombre || '';
+    await N.guardar('ordenes', {
+      ...actual, estado: 'entregado', entregado_en: e.fecha, abono: r.abono,
+      ...(pagoVigente(e) ? { pago_final: { monto: Number(e.pago_monto), metodo: e.pago_metodo || 'Efectivo', fecha: e.fecha } } : {}),
+    });
+    await N.guardar('eventos', { orden_id: id, tipo: 'correccion', fecha: N.ahora(), autor: quien, texto: `Corregido: vuelve a Entregado (lo había cambiado una copia vieja de otro celular)` });
+    toast(`${actual.numero} corregido: entregado`, 'ok');
+    vistaOrden(el, id);
   });
   $('#b-abono', el)?.addEventListener('click', async () => {
     const pago = await pedirPago('Registrar abono', M.saldo(o), { sugerir: false });

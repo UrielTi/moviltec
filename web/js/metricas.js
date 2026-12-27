@@ -40,6 +40,20 @@ export function entregasDobles(eventos) {
 }
 
 /**
+ * El historial dice que se entregó, pero la orden quedó en otro estado (una copia vieja de otro celular
+ * la pisó). Devuelve { entrega, abono } con lo que debería tener, o null si todo cuadra.
+ */
+export function entregaSinReflejar(o, eventosOrden) {
+  if (!o || o.estado === 'entregado' || o.estado === 'anulado') return null;
+  const ev = eventosOrden.filter((e) => !e.borrado).sort((a, b) => a.fecha - b.fecha);
+  const cambiosEstado = ev.filter((e) => (e.tipo === 'estado' && !e.entrega_duplicada) || e.tipo === 'restaurado' || e.tipo === 'anulado');
+  const ultimo = cambiosEstado[cambiosEstado.length - 1];
+  if (!ultimo || !esEntrega(ultimo)) return null;
+  const pagado = ev.filter(pagoVigente).reduce((s, e) => s + Number(e.pago_monto), 0);
+  return { entrega: ultimo, abono: Math.max(Number(o.abono) || 0, pagado) };
+}
+
+/**
  * Abono de la orden después de quitar un pago. Si los pagos que quedan ya cubren el abono que
  * tiene la orden, ese pago nunca se sumó (entrega doble: cada celular calculó el abono por su
  * lado) y el abono no cambia; si no, se le resta.

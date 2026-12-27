@@ -12,7 +12,7 @@ import { dibujador, mostrar as mostrarPatron } from './patron.js';
 import { panelFirma } from './firma.js';
 import { clavePIN, titulo } from './app.js';
 import { formRepuesto, listaRepuestos, activarLista } from './repuestos.js';
-import { margenOrden } from './metricas.js';
+import { margenOrden, pagoVigente, entregasDobles, abonoTrasQuitar } from './metricas.js';
 
 const TIPOS = [['reparacion', 'Reparación'], ['diagnostico', 'Solo diagnóstico'], ['garantia', 'Garantía (reparación anterior)']];
 const MARCAS = ['Samsung', 'Apple', 'Xiaomi', 'Motorola', 'Huawei', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Honor', 'ZTE', 'Vivo', 'Google Pixel'];
@@ -459,6 +459,9 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
   const reps = (await N.lista('repuestos')).filter((r) => r.orden_id === id).sort((a, b) => b.fecha - a.fecha);
   const mg = margenOrden(o, reps);
   const conInversion = reps.length || (o.invertido != null && o.invertido !== '');
+  const dobles = entregasDobles(eventos).get(id) || [];
+  const conPago = eventos.filter((e) => Number(e.pago_monto) > 0 && !e.borrado).sort((a, b) => a.fecha - b.fecha);
+  const filaPago = (e) => `<li class="${e.pago_anulado ? 'pago-quitado' : ''}"><span><span><b>${esc(M.pesos(e.pago_monto))}</b> · ${esc(e.pago_metodo || 'Efectivo')}</span><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}${e.pago_anulado ? ' · Quitado: ' + esc(e.pago_anulado_motivo || '') : ''}</small></span>${e.pago_anulado ? '' : `<button type="button" class="btn sec chico peligro" data-quitar="${esc(e.id)}">Quitar</button>`}</li>`;
 
   el.innerHTML = `
     <div class="cabecera-orden">
@@ -482,6 +485,11 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     ${o.estado === 'entregado' ? `<button class="btn sec" id="b-reingreso">${icono('tecnico')} Reingreso por garantía</button>` : ''}
     ${o.reingreso_id ? `<a class="btn sec" href="#/orden/${esc(o.reingreso_id)}">Ver el reingreso ${esc(o.reingreso_numero || '')}</a>` : ''}
     ${o.estado === 'entregado' && o.pago_final ? `<p class="sec chico centro">Pagado ${esc(M.pesos(o.pago_final.monto))} en ${esc(o.pago_final.metodo)} · ${esc(M.fecha(o.entregado_en))}</p>` : ''}
+    ${dobles.length ? `<div class="caja-doble">
+      <b>${icono('avisos')} Se entregó ${dobles.length} veces</b>
+      <p>Dos celulares registraron la entrega (uno estaba sin conexión). Revisa cuál pago es el de verdad y quita el otro: deja de sumar en métricas y en el cierre.</p>
+      <ul class="pagos-orden">${dobles.map((e) => `<li><span><b>${pagoVigente(e) ? esc(M.pesos(e.pago_monto)) + ' · ' + esc(e.pago_metodo || 'Efectivo') : 'Sin pago'}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></span><button type="button" class="btn sec chico peligro" data-quitar="${esc(e.id)}" data-doble="1">Este no es</button></li>`).join('')}</ul>
+    </div>` : ''}
     <div class="rejilla">
     <div class="tarjeta-plana">
       <h3>${esc(o.cliente?.nombre)}</h3>
@@ -517,6 +525,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       </dl>
       ${(o.ajustes_precio || []).length ? `<div class="ajustes"><span class="sec chico">Cambios de precio${o.monto_original != null ? ' · precio inicial ' + esc(M.pesos(o.monto_original)) : ''}</span>${o.ajustes_precio.map((a) => `<p class="chico">${esc(textoAjuste(a))}<small class="sec"> · ${esc(M.fecha(a.fecha))}${a.autor ? ' · ' + esc(a.autor) : ''}</small></p>`).join('')}</div>` : ''}
       ${o.estado !== 'entregado' && o.estado !== 'anulado' ? '<button class="btn sec chico" id="b-precio">Cambiar precio (agregado, descuento)</button>' : ''}
+      ${conPago.length ? `<span class="sec chico">Pagos</span><ul class="pagos-orden">${conPago.map(filaPago).join('')}</ul>` : ''}
       ${M.saldo(o) > 0 && o.estado !== 'entregado' ? '<button class="btn sec chico" id="b-abono">Registrar abono</button>' : ''}
     </div>
     <div class="tarjeta-plana" id="o-reps">
@@ -531,7 +540,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     </div>
     <div class="tarjeta-plana">
       <div class="t-fila"><h3>Historial</h3><button class="btn chico" id="b-novedad">+ Novedad</button></div>
-      <ol class="historial">${eventos.map((e) => `<li class="h-${esc(e.tipo)}"><b>${e.tipo === 'mensaje' ? icono('wa', 'mini') + ' ' : ''}${esc(e.texto)}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
+      <ol class="historial">${eventos.map((e) => `<li class="h-${esc(e.tipo)}"><b class="${e.pago_anulado || e.entrega_duplicada ? 'tachado' : ''}">${e.tipo === 'mensaje' ? icono('wa', 'mini') + ' ' : ''}${esc(e.texto)}</b><small>${esc(M.fecha(e.fecha))}${e.autor ? ' · ' + esc(e.autor) : ''}</small></li>`).join('')}</ol>
     </div>
     </div>
     <div class="fila-botones"><a class="btn sec" href="#/orden/${esc(o.id)}/editar">${icono('editar')} Editar datos</a>${o.estado !== 'anulado' ? '<button class="btn sec peligro" id="b-anular">Anular ingreso</button>' : ''}</div>
@@ -598,6 +607,12 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     await N.guardar('eventos', { orden_id: id, tipo: 'precio', fecha: ahora, autor: quien, texto: textoAjuste(ajuste) });
     toast(`Nuevo valor: ${M.pesos(aj.despues)}`, 'ok');
     vistaOrden(el, id);
+  });
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-quitar]');
+    if (!b) return;
+    const e = eventos.find((x) => x.id === b.dataset.quitar);
+    if (e && (await quitarPago(id, e, !!b.dataset.doble))) vistaOrden(el, id);
   });
   $('#b-abono', el)?.addEventListener('click', async () => {
     const pago = await pedirPago('Registrar abono', M.saldo(o), { sugerir: false });
@@ -848,12 +863,67 @@ function pedirPago(tituloHoja, sugerido, { sugerir = true, extra = '', despues =
  * Completa el arreglo: el equipo se entrega y queda registrado cuánto pagó y cómo.
  * Guarda un solo evento en el historial con el pago.
  */
+/**
+ * Quita un pago mal registrado (o una entrega repetida): el pago queda en el historial como
+ * quitado, deja de sumar en métricas y cierre, y el abono de la orden se corrige.
+ */
+export async function quitarPago(ordenId, e, doble = false) {
+  const tienePago = pagoVigente(e);
+  const motivo = await pedirTexto(tienePago ? `¿Quitar el pago de ${M.pesos(e.pago_monto)} (${e.pago_metodo || 'Efectivo'})?` : '¿Quitar esta entrega repetida?', {
+    placeholder: 'Motivo', valor: doble ? 'Entrega registrada dos veces' : '', boton: tienePago ? 'Quitar pago' : 'Quitar',
+  });
+  if (motivo == null) return false;
+  if (!motivo.trim()) { toast('Escribe el motivo', 'error'); return false; }
+  const ahora = N.ahora(), quien = N.estado.dispositivo?.nombre || '';
+  const actual = await db.obtener('ordenes', ordenId);
+  const evs = (await N.lista('eventos')).filter((x) => x.orden_id === ordenId);
+  const dobles = entregasDobles(evs).get(ordenId) || [];
+  const esDoble = dobles.some((x) => x.id === e.id);
+  const cambios = {};
+  if (tienePago) cambios.abono = abonoTrasQuitar(actual.abono, evs, e);
+  if (esDoble) {
+    // la entrega que queda manda: su pago y su fecha
+    const queda = dobles.find((x) => x.id !== e.id);
+    if (queda) {
+      cambios.entregado_en = queda.fecha;
+      cambios.pago_final = pagoVigente(queda) ? { monto: Number(queda.pago_monto), metodo: queda.pago_metodo || 'Efectivo', fecha: queda.fecha } : null;
+    }
+  }
+  await N.guardar('eventos', {
+    ...e, ...(tienePago ? { pago_anulado: true, pago_anulado_motivo: motivo.trim(), pago_anulado_por: quien, pago_anulado_en: ahora } : {}),
+    ...(esDoble ? { entrega_duplicada: true } : {}),
+  });
+  if (Object.keys(cambios).length) await N.guardar('ordenes', { ...actual, ...cambios });
+  await N.guardar('eventos', {
+    orden_id: ordenId, tipo: 'pago_quitado', fecha: ahora, autor: quien,
+    texto: tienePago ? `Pago quitado: ${M.pesos(e.pago_monto)} (${e.pago_metodo || 'Efectivo'}) · ${motivo.trim()}` : `Entrega repetida quitada · ${motivo.trim()}`,
+  });
+  toast(tienePago ? 'Pago quitado' : 'Entrega repetida quitada', 'ok');
+  return true;
+}
+
+/** Sincroniza antes de una acción que no se debe repetir en dos celulares (máx. ~6 s). */
+async function alDia() {
+  const fin = Date.now() + 6000;
+  while (N.estado.sincronizando && Date.now() < fin) await new Promise((r) => setTimeout(r, 200));
+  await Promise.race([N.sincronizar().catch(() => {}), new Promise((r) => setTimeout(r, Math.max(0, fin - Date.now())))]);
+  return N.estado.enLinea && !N.estado.error;
+}
+
 export async function entregar(o, alTerminar) {
+  // Primero se trae lo último del PC: si otro celular ya lo entregó, no se registra dos veces.
+  const conectado = await alDia();
   const actual = await db.obtener('ordenes', o.id);
+  if (actual.estado === 'entregado') {
+    const ya = (await N.lista('eventos')).filter((e) => e.orden_id === o.id && e.tipo === 'estado' && e.estado === 'entregado' && !e.borrado).sort((a, b) => b.fecha - a.fecha)[0];
+    toast(`${actual.numero} ya está entregado${ya?.autor ? ' por ' + ya.autor : ''}${ya ? ' · ' + M.fecha(ya.fecha) : ''}`, 'error');
+    await alTerminar?.();
+    return;
+  }
   const saldo = M.saldo(actual);
   const tieneClave = !!actual.desbloqueo?.cifrado;
   const pago = await pedirPago(`Entregar ${actual.numero}`, saldo, {
-    extra: `<dl class="datos"><dt>Valor</dt><dd>${actual.monto ? M.pesos(actual.monto) : 'Sin definir'}</dd><dt>Ya abonó</dt><dd>${M.pesos(actual.abono)}</dd><dt>Saldo</dt><dd class="naranja">${M.pesos(saldo)}</dd></dl>
+    extra: `${conectado ? '' : '<p class="aviso-sin-conexion">Este celular está sin conexión con el PC. Los demás no verán esta entrega hasta que suba: avísales para que no la registren otra vez.</p>'}<dl class="datos"><dt>Valor</dt><dd>${actual.monto ? M.pesos(actual.monto) : 'Sin definir'}</dd><dt>Ya abonó</dt><dd>${M.pesos(actual.abono)}</dd><dt>Saldo</dt><dd class="naranja">${M.pesos(saldo)}</dd></dl>
       ${actual.monto ? '' : '<label class="lbl">Valor final del arreglo<input class="campo" name="valor" inputmode="numeric" placeholder="$"></label>'}`,
     boton: 'Entregar y registrar pago',
     despues: `<label class="lbl">Invertido en repuestos (opcional)<input class="campo" name="invertido" inputmode="numeric" value="${actual.invertido ?? ''}" placeholder="$"></label>

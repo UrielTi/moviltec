@@ -24,9 +24,35 @@ export function danios(o) {
   return hallados.length ? hallados : ['Otro'];
 }
 
+/** Un pago cuenta si no se quitó (por ejemplo, una entrega registrada dos veces en dos celulares). */
+export const pagoVigente = (e) => !e.borrado && !e.pago_anulado && Number(e.pago_monto) > 0;
+export const esEntrega = (e) => !e.borrado && e.tipo === 'estado' && e.estado === 'entregado' && !e.entrega_duplicada;
+
+/**
+ * Órdenes entregadas más de una vez: pasa cuando un celular sin conexión entrega y otro, que
+ * todavía no lo sabe, lo entrega también. Devuelve Map orden_id → entregas (más vieja primero).
+ */
+export function entregasDobles(eventos) {
+  const m = new Map();
+  for (const e of eventos) if (esEntrega(e)) (m.get(e.orden_id) || m.set(e.orden_id, []).get(e.orden_id)).push(e);
+  for (const [k, l] of m) { if (l.length < 2) m.delete(k); else l.sort((a, b) => a.fecha - b.fecha); }
+  return m;
+}
+
+/**
+ * Abono de la orden después de quitar un pago. Si los pagos que quedan ya cubren el abono que
+ * tiene la orden, ese pago nunca se sumó (entrega doble: cada celular calculó el abono por su
+ * lado) y el abono no cambia; si no, se le resta.
+ */
+export function abonoTrasQuitar(abono, eventosOrden, quitado) {
+  const actual = Number(abono) || 0;
+  const quedan = eventosOrden.filter((e) => e.id !== quitado.id && pagoVigente(e)).reduce((s, e) => s + Number(e.pago_monto), 0);
+  return quedan >= actual ? actual : Math.max(0, actual - (Number(quitado.pago_monto) || 0));
+}
+
 /** Pagos registrados en el historial (abono al recibir, abonos y pago al entregar). */
 export function pagos(eventos) {
-  return eventos.filter((e) => !e.borrado && Number(e.pago_monto) > 0)
+  return eventos.filter(pagoVigente)
     .map((e) => ({ id: e.id, orden_id: e.orden_id, monto: Number(e.pago_monto), metodo: e.pago_metodo || 'Efectivo', fecha: e.fecha, autor: e.autor }));
 }
 
@@ -246,7 +272,7 @@ export function actividad({ ordenes = [], eventos = [], ventas = [], repuestos =
     if (e.borrado || !en(e.fecha)) continue;
     const o = porId.get(e.orden_id);
     if (o?.borrado) continue;
-    lista.push({ fecha: e.fecha, autor: e.autor || '', tipo: e.tipo, texto: e.texto || '', orden_id: e.orden_id, numero: o?.numero || '', cliente: o?.cliente?.nombre || '', monto: Number(e.pago_monto) || 0 });
+    lista.push({ fecha: e.fecha, autor: e.autor || '', tipo: e.tipo, texto: e.texto || '', orden_id: e.orden_id, numero: o?.numero || '', cliente: o?.cliente?.nombre || '', monto: pagoVigente(e) ? Number(e.pago_monto) : 0 });
   }
   for (const v of vivos(ventas)) if (en(v.fecha)) lista.push({ fecha: v.fecha, autor: v.vendido_por || '', tipo: 'venta', texto: `Vendió ${v.modelo || 'un celular'} · ${v.precio ? '$' + Number(v.precio).toLocaleString('es-CO') : ''}`.trim(), venta_id: v.id, numero: v.numero || '', monto: Number(v.precio) || 0 });
   for (const r of vivos(repuestos)) if (!r.orden_id && en(r.fecha)) lista.push({ fecha: r.fecha, autor: r.registrado_por || '', tipo: 'repuesto', texto: `Repuesto para el taller: ${r.descripcion}`, numero: '', monto: 0 });
@@ -274,8 +300,8 @@ export function porTecnico(datos, desde, hasta) {
     if (e.borrado || !en(e.fecha) || !ids.has(e.orden_id)) continue;
     const t = de(e.autor);
     t.acciones++;
-    if (e.tipo === 'estado' && e.estado === 'entregado') t.entregas++;
-    if (Number(e.pago_monto) > 0) t.cobrado += Number(e.pago_monto);
+    if (esEntrega(e)) t.entregas++;
+    if (pagoVigente(e)) t.cobrado += Number(e.pago_monto);
   }
   for (const v of vivos(ventas)) if (en(v.fecha)) { const t = de(v.vendido_por); t.ventas++; t.vendido += Number(v.precio) || 0; t.acciones++; }
   for (const r of vivos(repuestos)) if (en(r.fecha)) { const t = de(r.registrado_por); t.repuestos++; t.gastado += costo(r); }

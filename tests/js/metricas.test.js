@@ -275,3 +275,27 @@ test('lo hecho: arreglos, usados y nuevos de reventa con su ganancia', async () 
   assert.equal(r.ingreso, 300000 + 1200000 + 4500000);
   assert.equal(r.ganancia, r.arreglos.ganancia + 800000);
 });
+
+test('entrega doble: se detecta y al quitar el pago repetido el abono no cambia', () => {
+  const ev = [
+    { id: 'a', orden_id: 'g1', tipo: 'pago', pago_monto: 120000, pago_metodo: 'Efectivo', fecha: 1 },
+    { id: 'b', orden_id: 'g1', tipo: 'estado', estado: 'entregado', pago_monto: 180000, pago_metodo: 'Nu', fecha: 2, autor: 'iPad' },
+    { id: 'c', orden_id: 'g1', tipo: 'estado', estado: 'entregado', pago_monto: 180000, pago_metodo: 'Efectivo', fecha: 3, autor: 'Celular' },
+  ];
+  assert.equal(Mt.pagos(ev).reduce((s, p) => s + p.monto, 0), 480000);
+  assert.deepEqual(Mt.entregasDobles(ev).get('g1').map((e) => e.id), ['b', 'c']);
+  // la orden quedó con abono 300.000 (cada celular lo calculó por su lado): no se resta
+  assert.equal(Mt.abonoTrasQuitar(300000, ev, ev[2]), 300000);
+  const ev2 = ev.map((e) => (e.id === 'c' ? { ...e, pago_anulado: true, entrega_duplicada: true } : e));
+  assert.equal(Mt.pagos(ev2).reduce((s, p) => s + p.monto, 0), 300000);
+  assert.equal(Mt.entregasDobles(ev2).size, 0);
+});
+
+test('quitar un abono mal registrado sí baja el abono de la orden', () => {
+  const ev = [
+    { id: 'a', orden_id: 'g1', tipo: 'pago', pago_monto: 120000, fecha: 1 },
+    { id: 'b', orden_id: 'g1', tipo: 'pago', pago_monto: 50000, fecha: 2 },
+  ];
+  assert.equal(Mt.abonoTrasQuitar(170000, ev, ev[1]), 120000);
+  assert.equal(Mt.abonoTrasQuitar(50000, [], { id: 'x', pago_monto: 50000 }), 0);
+});

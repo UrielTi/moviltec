@@ -11,7 +11,7 @@ import { vistaDeudas, vistaDeudaForm, deudasPorRecordar } from './deudas.js';
 import { vistaVentas, vistaVentaForm, vistaVenta } from './ventas.js';
 import { vistaCatalogo, vistaFichaCatalogo, vistaCatalogoForm } from './catalogo.js';
 import { vistaRepuestos, tarjetaGrupoPago, recordarPagos, activarPagos } from './repuestos.js';
-import { pendientesDePago, pagosAgrupados, filtrarHistorial } from './metricas.js';
+import { pendientesDePago, pagosAgrupados, filtrarHistorial, entregasDobles } from './metricas.js';
 import { vistaCierre, vistaTecnicos, vistaActividad, vistaRegistro, pestanas, soloFecha, deSoloFecha } from './equipo.js';
 import { tecnicosConocidos } from './ordenes.js';
 
@@ -469,7 +469,10 @@ async function vistaInicio() {
     ? `<button class="banda-sube off" id="b-subir">${icono('sync')} <span><b>${misSinSubir === 1 ? '1 ingreso está' : misSinSubir + ' ingresos están'} solo en este celular</b><small>No ha llegado al PC. Conéctate al Wi-Fi del taller y toca aquí.</small></span></button>`
     : misSinSubir ? `<div class="banda-sube gira">${icono('sync')} <span><b>Subiendo ${misSinSubir === 1 ? '1 ingreso' : misSinSubir + ' ingresos'} al PC…</b><small>En unos segundos lo ven los demás.</small></span></div>` : '';
   const bandaOtros = otrosSubiendo.map((d) => `<div class="banda-sube gira">${icono('sync')} <span><b>${esc(d.nombre)} tiene ${d.pend_ingresos === 1 ? '1 ingreso' : d.pend_ingresos + ' ingresos'} por llegar</b><small>${d.ultimo_sync && Date.now() - d.ultimo_sync < 120000 ? 'Se está actualizando: aparece aquí en segundos.' : `Está guardado en su celular (se conectó ${esc(tiempoRelativo(d.ultimo_sync))}). Llega cuando abra la app con conexión al PC.`}</small></span></div>`).join('');
-  vista().innerHTML = `${bandaSube}${bandaOtros}
+  const porIdO = new Map(ordenes.map((o) => [o.id, o]));
+  const dobles = [...entregasDobles(await N.lista('eventos')).keys()].map((k) => porIdO.get(k)).filter((o) => o && o.estado !== 'anulado');
+  const bandaDoble = dobles.map((o) => `<a class="banda-doble" href="#/orden/${esc(o.id)}">${icono('avisos')} <span><b>${esc(o.numero)} · ${esc(o.cliente?.nombre || '')} se entregó dos veces</b><small>El pago puede estar repetido en métricas. Toca para revisar y quitar el que sobra.</small></span></a>`).join('');
+  vista().innerHTML = `${bandaDoble}${bandaSube}${bandaOtros}
     ${pagar.length ? `<a class="banda-aviso" href="#/repuestos">${icono('reloj')} <span><b>${pagar.length === 1 ? 'Hay un repuesto apartado' : `Hay ${pagar.length} repuestos apartados`} por pagar</b><small>${esc(pesos(pagar.reduce((t, r) => t + (Number(r.costo) || 0), 0)))} · ${pagar.some((r) => r.fecha_pago < ahora) ? 'ya venció' : 'vence mañana o antes'}</small></span></a>` : ''}
     ${deudasAviso.length ? `<a class="banda-aviso" href="#/deudas">${icono('pesos')} <span><b>${deudasAviso.some((x) => x.e.estado === 'vencida') ? 'Hay deudas vencidas' : deudasAviso.length === 1 ? `${esc(deudasAviso[0].d.nombre)}: se paga pronto` : `${deudasAviso.length} deudas se pagan pronto`}</b><small>${esc(pesos(deudasAviso.reduce((s, x) => s + x.e.falta, 0)))} · ${esc(deudasAviso.map((x) => x.d.nombre).slice(0, 3).join(', '))}</small></span></a>` : ''}
     ${'Notification' in window && Notification.permission === 'default' ? `<button class="banda-dia" id="b-notis">${icono('reloj')} <span><b>Activar avisos</b><small>Te avisa cuando a un arreglo le quede 1 hora</small></span><span class="flecha">›</span></button>` : ''}

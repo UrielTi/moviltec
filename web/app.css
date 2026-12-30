@@ -167,6 +167,9 @@ select.campo { appearance: none; background-image: linear-gradient(45deg, transp
 .estado.grande { font-size: 1rem; padding: 8px 16px; align-self: flex-start; }
 .e-recibido { background: var(--sup2); color: var(--texto); }
 .e-diagnostico { background: color-mix(in srgb, var(--azul) 16%, var(--sup)); color: var(--azul); }
+.e-diagnosticado { background: color-mix(in srgb, var(--azul) 32%, var(--sup)); color: var(--texto); }
+.diag-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.problemas-orden { margin: 4px 0 0; padding-left: 18px; }
 .e-esperando_repuesto { background: color-mix(in srgb, var(--amarillo) 16%, var(--sup)); color: var(--amarillo); }
 .e-en_reparacion { background: var(--naranja-osc); color: var(--naranja2); }
 .e-demorado { background: color-mix(in srgb, var(--rojo) 16%, var(--sup)); color: var(--rojo); }

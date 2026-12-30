@@ -440,8 +440,8 @@ async function router() {
 let filtro = 'arreglar', busqueda = '';
 const hist = { desde: '', hasta: '', tecnico: '' };   // filtros del historial (entregados / todos)
 // ---------- inicio: primero lo que hay que arreglar ----------
-const POR_ARREGLAR = ['recibido', 'diagnostico', 'esperando_repuesto', 'en_reparacion', 'demorado'];
-const SIGUIENTE = { recibido: ['diagnostico', 'Pasar a revisión'], diagnostico: ['en_reparacion', 'Empezar a arreglar'], esperando_repuesto: ['en_reparacion', 'Llegó: arreglar'], demorado: ['en_reparacion', 'Seguir arreglando'], en_reparacion: ['listo', 'Marcar listo'] };
+const POR_ARREGLAR = ['recibido', 'diagnostico', 'diagnosticado', 'esperando_repuesto', 'en_reparacion', 'demorado'];
+const SIGUIENTE = { recibido: ['diagnostico', 'Pasar a revisión'], diagnostico: ['diagnosticado', 'Dar diagnóstico'], diagnosticado: ['en_reparacion', 'Autorizó: arreglar'], esperando_repuesto: ['en_reparacion', 'Llegó: arreglar'], demorado: ['en_reparacion', 'Seguir arreglando'], en_reparacion: ['listo', 'Marcar listo'] };
 let orden = localStorage.getItem('mt_orden') || 'entrega';
 const HORAS_LISTO_ALERTA = 24;
 

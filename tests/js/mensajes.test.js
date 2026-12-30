@@ -16,7 +16,7 @@ const orden = {
 
 for (const p of Object.keys(M.PLANTILLAS)) {
   test(`plantilla "${p}" lleva datos del taller, del cliente, estado, monto y garantía`, () => {
-    const est = { recibido: 'recibido', revision: 'diagnostico', repuesto: 'esperando_repuesto', reparacion: 'en_reparacion', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
+    const est = { recibido: 'recibido', revision: 'diagnostico', diagnostico: 'diagnosticado', repuesto: 'esperando_repuesto', reparacion: 'en_reparacion', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
     const o = { ...orden, estado: est, motivo_demora: 'El repuesto llega el viernes', entregado_en: new Date(2026, 11, 26).getTime() };
     const t = M.mensajeOrden(p, o, taller, { texto: 'Ya cambiamos el módulo' });
     for (const s of ['Taller Prueba', 'Calle 1 # 2-3', '601 555 0000', 'Laura', 'A-0007', 'Galaxy A52', '356789012345678', M.ESTADOS[est], '$280.000']) {
@@ -188,4 +188,24 @@ test('listo sin reclamar: desde cuándo está listo, saldo y lo acordado', () =>
   assert.ok(!/Tiempo estimado/.test(t));
   assert.equal(M.plantillaPorEstado('sin_reclamar'), 'sin_reclamar');
   assert.ok(M.esListo('sin_reclamar') && M.esListo('listo') && !M.esListo('reingreso'));
+});
+
+test('estado Diagnóstico: va después de En revisión y le dice al cliente la falla, otros problemas y el total', () => {
+  const claves = Object.keys(M.ESTADOS);
+  assert.equal(claves.indexOf('diagnosticado'), claves.indexOf('diagnostico') + 1);
+  assert.equal(M.ESTADOS.diagnosticado, 'Diagnóstico');
+  assert.ok(M.ESTADOS_ABIERTOS.includes('diagnosticado'));
+  assert.equal(M.plantillaPorEstado('diagnosticado'), 'diagnostico');
+  const o = { numero: 'A-0007', estado: 'diagnosticado', cliente: { nombre: 'Lucia Sanchez', whatsapp: '3001234567' },
+    equipo: { marca: 'Apple', modelo: 'iPhone 14' }, falla: 'No carga', diagnostico: 'Pin de carga dañado',
+    problemas: ['Batería al 70%', 'Cámara trasera con manchas'], monto: 180000, abono: 30000 };
+  const t = M.mensajeOrden('diagnostico', o, { nombre: 'SC Móvil Tec' });
+  assert.match(t, /Hola Lucia, ya revisamos tu equipo/);
+  assert.match(t, /\*Falla encontrada:\* Pin de carga dañado/);
+  assert.match(t, /• Batería al 70%\n• Cámara trasera con manchas/);
+  assert.match(t, /\*Total de la reparación:\* \$180\.000/);
+  assert.match(t, /\*Saldo:\* \$150\.000/);
+  assert.match(t, /¿Autorizas la reparación\?/);
+  assert.equal((t.match(/Pin de carga dañado/g) || []).length, 1, 'el diagnóstico no se repite');
+  assert.deepEqual(M.problemasDe({ problemas: 'uno\n\n dos ' }), ['uno', 'dos']);
 });

@@ -27,7 +27,7 @@ from fusion import fusionar
 TABLAS = ("ordenes", "eventos", "fotos", "ventas", "config", "repuestos", "catalogo", "deudas")
 ESTADOS_CATALOGO = ("arreglando", "disponible", "reservado", "vendido")
 MODALIDADES = ("contado", "apartado")
-ESTADOS = ("recibido", "diagnostico", "esperando_repuesto", "en_reparacion",
+ESTADOS = ("recibido", "diagnostico", "diagnosticado", "esperando_repuesto", "en_reparacion",
            "demorado", "listo", "sin_reclamar", "entregado", "no_reparable", "reingreso", "anulado")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DATOS = 200_000          # bytes de JSON por registro

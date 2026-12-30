@@ -3,6 +3,7 @@
 export const ESTADOS = {
   recibido: 'Recibido',
   diagnostico: 'En revisión',
+  diagnosticado: 'Diagnóstico',
   esperando_repuesto: 'Esperando repuesto',
   en_reparacion: 'En reparación',
   demorado: 'Demorado',
@@ -15,11 +16,12 @@ export const ESTADOS = {
 };
 /** Listo para entregar: recién terminado o ya avisado y sin reclamar. */
 export const esListo = (e) => e === 'listo' || e === 'sin_reclamar';
-export const ESTADOS_ABIERTOS = ['recibido', 'diagnostico', 'esperando_repuesto', 'en_reparacion', 'demorado'];
+export const ESTADOS_ABIERTOS = ['recibido', 'diagnostico', 'diagnosticado', 'esperando_repuesto', 'en_reparacion', 'demorado'];
 
 export const PLANTILLAS = {
   recibido: 'Equipo recibido',
   revision: 'En revisión',
+  diagnostico: 'Diagnóstico y valor',
   repuesto: 'Esperando repuesto',
   reparacion: 'En reparación',
   actualizacion: 'Novedad / actualización',
@@ -74,7 +76,7 @@ export function responsabilidades(o = {}) {
 /** Mensaje que corresponde a cada estado (siempre opcional: el cliente puede no tener cómo leerlo). */
 export function plantillaPorEstado(e) {
   return {
-    recibido: 'recibido', diagnostico: 'revision', esperando_repuesto: 'repuesto', en_reparacion: 'reparacion',
+    recibido: 'recibido', diagnostico: 'revision', diagnosticado: 'diagnostico', esperando_repuesto: 'repuesto', en_reparacion: 'reparacion',
     demorado: 'demora', listo: 'listo', sin_reclamar: 'sin_reclamar', entregado: 'entregado', no_reparable: 'no_reparable',
   }[e] || 'actualizacion';
 }
@@ -149,12 +151,32 @@ function bloqueTaller(taller) {
   return l.join('\n');
 }
 
-function ficha(o, taller, { conFalla = true } = {}) {
+/** Otros problemas que se encontraron al revisar (uno por línea). */
+export const problemasDe = (o = {}) => (Array.isArray(o.problemas) ? o.problemas : String(o.problemas || '').split('\n')).map((x) => String(x).trim()).filter(Boolean);
+
+/** Lo que se le dice al cliente en el diagnóstico: qué tiene, qué más se encontró y cuánto vale. */
+function bloqueDiagnostico(o) {
+  const l = [];
+  if (o.diagnostico) l.push(`🔧 *Falla encontrada:* ${o.diagnostico}`);
+  const otros = problemasDe(o);
+  if (otros.length) l.push('⚠️ *Otros problemas que encontramos:*\n' + otros.map((x) => `• ${x}`).join('\n'));
+  const monto = Number(o.monto) || 0;
+  if (monto > 0) {
+    let t = `💰 *Total de la reparación:* ${pesos(monto)}`;
+    if (Number(o.abono) > 0) t += `\nAbono: ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}`;
+    l.push(t);
+  }
+  if (o.fecha_estimada) l.push(`🕘 *Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
+  return l.join('\n\n');
+}
+
+function ficha(o, taller, { conFalla = true, corta = false } = {}) {
   const l = [];
   l.push(`*Orden:* ${o.numero || ''}`);
   l.push(`*Cliente:* ${o.cliente?.nombre || ''}${o.cliente?.whatsapp ? ' · ' + o.cliente.whatsapp : ''}`);
   l.push(`*Equipo:* ${equipoTexto(o.equipo)}${o.equipo?.imei ? ` (IMEI/serie ${o.equipo.imei})` : ''}`);
   if (conFalla && o.falla) l.push(`*Por qué lo trae:* ${o.falla}`);
+  if (corta) return [...l, `*Estado:* ${ESTADOS[o.estado] || o.estado}`].join('\n');   // el diagnóstico, valor y tiempo ya van arriba
   if (o.diagnostico) l.push(`*Diagnóstico:* ${o.diagnostico}`);
   l.push(`*Estado:* ${ESTADOS[o.estado] || o.estado}${o.estado === 'demorado' && o.motivo_demora ? ` (${o.motivo_demora})` : ''}`);
   if (!['listo', 'sin_reclamar', 'entregado', 'no_reparable', 'reingreso'].includes(o.estado)) l.push(`*Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
@@ -210,6 +232,11 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
     case 'revision':
       p.push(`Hola ${nombre}, tu equipo ya está en revisión. 🔎 Te avisamos apenas tengamos el diagnóstico y el valor.`);
       break;
+    case 'diagnostico':
+      p.push(`Hola ${nombre}, ya revisamos tu equipo. 🔎 Te contamos qué tiene:`);
+      p.push(bloqueDiagnostico(o));
+      p.push('¿Autorizas la reparación? Respóndenos este mensaje y empezamos. ✅');
+      break;
     case 'repuesto':
       p.push(`Hola ${nombre}, estamos esperando el repuesto para tu equipo. Apenas llegue seguimos con la reparación.`);
       if (o.motivo_demora) p.push(`*Repuesto:* ${o.motivo_demora}`);
@@ -249,7 +276,7 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
     default:
       p.push(`Hola ${nombre},`);
   }
-  p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado' }));
+  p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado', corta: plantilla === 'diagnostico' }));
   if (plantilla === 'recibido') {
     p.push(bloqueRecepcion(o));
     p.push(queSeHara(o));

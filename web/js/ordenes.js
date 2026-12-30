@@ -518,6 +518,8 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <h3>Falla y diagnóstico</h3>
       <p>${esc(o.falla || '—')}</p>
       ${o.diagnostico ? `<p class="sec">Diagnóstico: ${esc(o.diagnostico)}</p>` : ''}
+      ${M.problemasDe(o).length ? `<p class="sec">Otros problemas:</p><ul class="problemas-orden sec">${M.problemasDe(o).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${o.estado === 'diagnosticado' ? `<button class="btn sec" id="b-diag">Corregir diagnóstico o valor</button>` : ''}
       ${o.repuestos ? `<p class="sec">Repuestos: ${esc(o.repuestos)}</p>` : ''}
     </div>
     <div class="tarjeta-plana">
@@ -619,6 +621,17 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     if (!b) return;
     const e = eventos.find((x) => x.id === b.dataset.quitar);
     if (e && (await quitarPago(id, e, !!b.dataset.doble))) vistaOrden(el, id);
+  });
+  $('#b-diag', el)?.addEventListener('click', async () => {
+    const actual = await db.obtener('ordenes', id);
+    const d = await pedirDiagnostico(actual);
+    if (!d) return;
+    await N.guardar('ordenes', { ...actual, ...d });
+    await N.guardar('eventos', { orden_id: id, tipo: 'edicion', fecha: N.ahora(), autor: N.estado.dispositivo?.nombre || '', texto: `Diagnóstico corregido: ${d.diagnostico}${d.monto ? ' · total ' + M.pesos(d.monto) : ''}` });
+    await vistaOrden(el, id);
+    if (M.tieneContacto(actual.cliente) && await confirmar('Diagnóstico guardado. ¿Mandarle al cliente el diagnóstico corregido?', 'Mandar', 'No')) {
+      abrirMensajeria({ tipo: 'orden', registro: await db.obtener('ordenes', id), plantilla: 'diagnostico' });
+    }
   });
   $('#b-corregir', el)?.addEventListener('click', async () => {
     const actual = await db.obtener('ordenes', id);
@@ -816,6 +829,51 @@ function pedirDemora(anterior) {
   });
 }
 
+/**
+ * Hoja del diagnóstico: qué falla tiene, qué otros problemas se encontraron y el total a cobrar.
+ * Devuelve { diagnostico, problemas, monto } o null si se cancela.
+ */
+export function pedirDiagnostico(o) {
+  return new Promise((ok) => {
+    let listo = false;
+    const abono = Number(o.abono) || 0;
+    const { el: h, cerrar } = hoja(`<h3>Diagnóstico</h3>
+      <form class="pila" novalidate>
+        <p class="sec chico">${esc(o.numero || '')} · ${esc([o.equipo?.marca, o.equipo?.modelo].filter(Boolean).join(' '))}${o.falla ? ' · el cliente dijo: ' + esc(o.falla) : ''}</p>
+        <span class="lbl">¿Qué falla tiene?</span>
+        ${chips('dfallas', FALLAS, FALLAS.filter((x) => String(o.diagnostico || '').split(/\s*,\s*/).includes(x)), true)}
+        <textarea class="campo" name="diagnostico" rows="3" placeholder="Ej. pantalla rota y flex de carga dañado">${esc(o.diagnostico || '')}</textarea>
+        <label class="lbl">Otros problemas que encontraste (opcional, uno por línea)
+          <textarea class="campo" name="problemas" rows="3" placeholder="Ej. batería al 70%&#10;cámara trasera con manchas">${esc(M.problemasDe(o).join('\n'))}</textarea></label>
+        <label class="lbl">Total a cobrar<input class="campo grande" name="monto" inputmode="numeric" placeholder="$" value="${Number(o.monto) || ''}"></label>
+        <p class="sec diag-total" id="dg-saldo"></p>
+        <button class="btn">Guardar diagnóstico</button>
+      </form>`, { alCerrar: () => { if (!listo) ok(null); } });
+    const f = h.querySelector('form');
+    activarChips(h);
+    // tocar una falla la agrega al texto (se puede escribir más)
+    h.addEventListener('cambio', () => {
+      const elegidas = leerChips(h, 'dfallas');
+      const libres = f.diagnostico.value.split(/\s*,\s*/).filter((x) => x && !FALLAS.includes(x));
+      f.diagnostico.value = [...elegidas, ...libres].join(', ');
+    });
+    const pintar = () => {
+      const total = numero(f.monto.value);
+      $('#dg-saldo', h).innerHTML = total ? `<span>Abono ${M.pesos(abono)}</span><b>Saldo ${M.pesos(Math.max(0, total - abono))}</b>` : '';
+    };
+    f.monto.addEventListener('input', pintar); pintar();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const diagnostico = f.diagnostico.value.trim();
+      if (!diagnostico) return toast('Escribe qué falla tiene', 'error');
+      const problemas = f.problemas.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      const monto = numero(f.monto.value);
+      listo = true; cerrar();
+      ok({ diagnostico, problemas, ...(monto ? { monto } : {}) });
+    });
+  });
+}
+
 export async function ponerEstado(o, estado, el, alTerminar = null) {
   const volver = alTerminar || (() => vistaOrden(el, o.id));
   if (estado === 'entregado') return entregar(o, volver);
@@ -823,6 +881,12 @@ export async function ponerEstado(o, estado, el, alTerminar = null) {
   if (actual.estado === estado && estado !== 'demorado' && estado !== 'esperando_repuesto') return toast('El equipo ya está en ese estado');
   const cambios = { estado };
   let texto = M.ESTADOS[estado];
+  if (estado === 'diagnosticado') {
+    const d = await pedirDiagnostico(actual);
+    if (!d) return;
+    Object.assign(cambios, d, { diagnosticado_en: N.ahora() });
+    texto = `Diagnóstico: ${d.diagnostico}${d.problemas.length ? ` · también: ${d.problemas.join(', ')}` : ''}${d.monto ? ` · total ${M.pesos(d.monto)}` : ''}`;
+  }
   if (estado === 'demorado' || estado === 'esperando_repuesto') {
     const motivo = await pedirTexto(estado === 'demorado' ? 'Motivo de la demora' : '¿Qué repuesto se espera?', { valor: actual.motivo_demora || '', placeholder: estado === 'demorado' ? 'Ej. el repuesto llega el viernes' : 'Ej. pantalla original' });
     if (motivo == null || (estado === 'demorado' && !motivo.trim())) return toast('Se necesita el motivo', 'error');

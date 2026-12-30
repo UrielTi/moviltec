@@ -147,10 +147,11 @@ export function etiquetaPeriodo(tipo, inicio) {
 }
 
 const vivos = (l) => l.filter((r) => !r.borrado && r.estado !== 'anulado');
-const costo = (r) => Number(r.costo) || 0;
+/** Lo que cuesta un repuesto: si no sirvió y se devolvió al proveedor, no cuenta (si se perdió, sí). */
+const costo = (r) => (r.no_sirvio === 'devuelto' ? 0 : Number(r.costo) || 0);
 
 /** ¿Este repuesto apartado falta por pagar? */
-export const porPagar = (r) => !r.borrado && r.modalidad === 'apartado' && !r.pagado;
+export const porPagar = (r) => !r.borrado && r.modalidad === 'apartado' && !r.pagado && r.no_sirvio !== 'devuelto';
 
 /** Apartados sin pagar, del que vence primero al último, con los días que faltan (negativo = vencido). */
 export function pendientesDePago(repuestos, ahora = Date.now()) {

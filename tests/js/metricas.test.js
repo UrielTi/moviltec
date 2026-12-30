@@ -316,3 +316,14 @@ test('G-0001: el historial dice entregado pero una copia vieja lo dejó en Listo
   // si después de entregar se hizo un reingreso o se restauró, no se toca
   assert.equal(Mt.entregaSinReflejar(o, [...ev, { orden_id: 'g1', tipo: 'restaurado', fecha: 6 }]), null);
 });
+
+test('repuesto que no sirvió: devuelto no cuenta ni se debe; perdido sí cuenta', () => {
+  const o = { id: 'o1', monto: 250000 };
+  const reps = [
+    { id: 'r1', orden_id: 'o1', costo: 40000, modalidad: 'apartado', pagado: false, no_sirvio: 'devuelto' },
+    { id: 'r2', orden_id: 'o1', costo: 30000, modalidad: 'contado', no_sirvio: 'perdido' },
+    { id: 'r3', orden_id: 'o1', costo: 90000, modalidad: 'apartado', pagado: false },
+  ];
+  assert.equal(Mt.margenOrden(o, reps).repuestos, 120000);
+  assert.deepEqual(Mt.pendientesDePago(reps).map((r) => r.id), ['r3']);
+});

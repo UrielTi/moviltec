@@ -22,6 +22,7 @@ export const PLANTILLAS = {
   recibido: 'Equipo recibido',
   revision: 'En revisión',
   diagnostico: 'Diagnóstico y valor',
+  cambio: 'No funcionó: probamos otra cosa',
   repuesto: 'Esperando repuesto',
   reparacion: 'En reparación',
   actualizacion: 'Novedad / actualización',
@@ -151,6 +152,12 @@ function bloqueTaller(taller) {
   return l.join('\n');
 }
 
+/** Por qué no funcionó lo que se intentó (al cambiar de plan). */
+export const QUE_PASO = ['No funcionó', 'El repuesto salió malo', 'Apareció otra falla', 'Hubo un cambio'];
+
+/** Intentos que no funcionaron, del primero al último. */
+export const intentosDe = (o = {}) => (Array.isArray(o.intentos) ? o.intentos : []);
+
 /** Otros problemas que se encontraron al revisar (uno por línea). */
 export const problemasDe = (o = {}) => (Array.isArray(o.problemas) ? o.problemas : String(o.problemas || '').split('\n')).map((x) => String(x).trim()).filter(Boolean);
 
@@ -237,6 +244,26 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
       p.push(bloqueDiagnostico(o));
       p.push('¿Autorizas la reparación? Respóndenos este mensaje y empezamos. ✅');
       break;
+    case 'cambio': {
+      const i = intentosDe(o).at(-1) || {};
+      p.push(`Hola ${nombre}, te contamos cómo va tu equipo. 🔧`);
+      const det = i.detalle ? i.detalle.charAt(0).toLowerCase() + i.detalle.slice(1) : '';
+      const motivo = [i.que_paso ? i.que_paso.toLowerCase() : 'no funcionó', det].filter(Boolean).join(': ');
+      if (i.antes) p.push(`Probamos con *${i.antes}*, pero ${motivo}.`);
+      else p.push(`Lo que intentamos ${motivo}.`);
+      if (o.diagnostico) p.push(`🔎 *Ahora vamos a:* ${o.diagnostico}`);
+      const otros = problemasDe(o);
+      if (otros.length) p.push('⚠️ *Otros problemas que encontramos:*\n' + otros.map((x) => `• ${x}`).join('\n'));
+      const monto = Number(o.monto) || 0, antes = Number(i.monto_antes) || 0;
+      if (o.fecha_estimada) p.push(`🕘 *Tiempo estimado:* ${fecha(o.fecha_estimada)}`);
+      if (monto && antes && monto !== antes) {
+        p.push(`💰 *El valor cambia:* antes ${pesos(antes)}, ahora *${pesos(monto)}*${Number(o.abono) > 0 ? `\nAbono: ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}` : ''}`);
+        p.push('¿Autorizas el cambio? Respóndenos este mensaje y seguimos. ✅');
+      } else if (monto) {
+        p.push(`💰 El valor sigue igual: *${pesos(monto)}*${Number(o.abono) > 0 ? ` · Abono: ${pesos(o.abono)} · *Saldo:* ${pesos(saldo(o))}` : ''}.`);
+      }
+      break;
+    }
     case 'repuesto':
       p.push(`Hola ${nombre}, estamos esperando el repuesto para tu equipo. Apenas llegue seguimos con la reparación.`);
       if (o.motivo_demora) p.push(`*Repuesto:* ${o.motivo_demora}`);
@@ -276,7 +303,7 @@ export function mensajeOrden(plantilla, o, taller = {}, extra = {}) {
     default:
       p.push(`Hola ${nombre},`);
   }
-  p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado', corta: plantilla === 'diagnostico' }));
+  p.push(ficha(o, taller, { conFalla: plantilla !== 'entregado', corta: ['diagnostico', 'cambio'].includes(plantilla) }));
   if (plantilla === 'recibido') {
     p.push(bloqueRecepcion(o));
     p.push(queSeHara(o));

@@ -16,7 +16,7 @@ const orden = {
 
 for (const p of Object.keys(M.PLANTILLAS)) {
   test(`plantilla "${p}" lleva datos del taller, del cliente, estado, monto y garantía`, () => {
-    const est = { recibido: 'recibido', revision: 'diagnostico', diagnostico: 'diagnosticado', repuesto: 'esperando_repuesto', reparacion: 'en_reparacion', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
+    const est = { recibido: 'recibido', revision: 'diagnostico', diagnostico: 'diagnosticado', cambio: 'en_reparacion', repuesto: 'esperando_repuesto', reparacion: 'en_reparacion', demora: 'demorado', listo: 'listo', entregado: 'entregado', actualizacion: 'en_reparacion', no_reparable: 'no_reparable' }[p];
     const o = { ...orden, estado: est, motivo_demora: 'El repuesto llega el viernes', entregado_en: new Date(2026, 11, 26).getTime() };
     const t = M.mensajeOrden(p, o, taller, { texto: 'Ya cambiamos el módulo' });
     for (const s of ['Taller Prueba', 'Calle 1 # 2-3', '601 555 0000', 'Laura', 'A-0007', 'Galaxy A52', '356789012345678', M.ESTADOS[est], '$280.000']) {
@@ -208,4 +208,20 @@ test('estado Diagnóstico: va después de En revisión y le dice al cliente la f
   assert.match(t, /¿Autorizas la reparación\?/);
   assert.equal((t.match(/Pin de carga dañado/g) || []).length, 1, 'el diagnóstico no se repite');
   assert.deepEqual(M.problemasDe({ problemas: 'uno\n\n dos ' }), ['uno', 'dos']);
+});
+
+test('no funcionó: el mensaje cuenta qué se probó, qué pasó, qué sigue y si cambia el valor', () => {
+  const base = { numero: 'A-0009', estado: 'diagnosticado', cliente: { nombre: 'Lucia Sanchez' }, equipo: { marca: 'Apple', modelo: 'iPhone 14' },
+    diagnostico: 'Cambiar IC de carga', monto: 250000, abono: 30000,
+    intentos: [{ antes: 'Pin de carga', que_paso: 'No funcionó', detalle: 'sigue sin cargar', ahora: 'Cambiar IC de carga', monto_antes: 180000, monto: 250000 }] };
+  const t = M.mensajeOrden('cambio', base, { nombre: 'SC Móvil Tec' });
+  assert.match(t, /Probamos con \*Pin de carga\*, pero no funcionó: sigue sin cargar\./);
+  assert.match(t, /\*Ahora vamos a:\* Cambiar IC de carga/);
+  assert.match(t, /antes \$180\.000, ahora \*\$250\.000\*/);
+  assert.match(t, /\*Saldo:\* \$220\.000/);
+  assert.match(t, /¿Autorizas el cambio\?/);
+  const igual = M.mensajeOrden('cambio', { ...base, estado: 'en_reparacion', monto: 180000, intentos: [{ ...base.intentos[0], que_paso: 'El repuesto salió malo', detalle: '', monto: 180000 }] }, {});
+  assert.match(igual, /pero el repuesto salió malo\./);
+  assert.match(igual, /El valor sigue igual: \*\$180\.000\*/);
+  assert.ok(!igual.includes('¿Autorizas'));
 });

@@ -243,11 +243,12 @@ export async function formRepuesto({ orden = null, repuesto = null } = {}) {
 /** Lista de repuestos con su evidencia (en la orden y en el menú Repuestos). */
 export function listaRepuestos(lista, { conOrden = true } = {}) {
   if (!lista.length) return '<p class="sec">Sin repuestos registrados.</p>';
-  return `<ul class="reps">${lista.map((r) => `<li class="rep-item" data-rep="${esc(r.id)}">
-      <div class="t-fila"><b>${esc(r.descripcion)}</b><b>${esc(M.pesos(r.costo))}</b></div>
+  return `<ul class="reps">${lista.map((r) => `<li class="rep-item ${r.no_sirvio ? 'no-sirvio' : ''}" data-rep="${esc(r.id)}">
+      <div class="t-fila"><b>${esc(r.descripcion)}</b><b class="${r.no_sirvio === 'devuelto' ? 'tachado' : ''}">${esc(M.pesos(r.costo))}</b></div>
       <small class="sec">${esc(M.fecha(r.fecha, false))} · ${r.comprado === false ? 'Pedido' : 'Comprado'}${r.proveedor ? ' en ' + esc(r.proveedor) : ''}${r.vendedor ? ' · a ' + esc(r.vendedor) : ''}</small>
-      <small>${r.modalidad === 'apartado' ? (r.pagado ? `<span class="verde">Apartado · pagado ${esc(M.fecha(r.pagado_en, false))}</span>` : `<span class="naranja">Apartado · ${esc(textoVence(r))}</span>`) : '<span class="sec">Pagado de una</span>'}
+      <small>${r.no_sirvio === 'devuelto' ? `<span class="sec">${r.modalidad === 'apartado' && !r.pagado ? 'Apartado · no se paga' : r.modalidad === 'apartado' ? 'Apartado · pagado' : 'Pagado de una'}</span>` : r.modalidad === 'apartado' ? (r.pagado ? `<span class="verde">Apartado · pagado ${esc(M.fecha(r.pagado_en, false))}</span>` : `<span class="naranja">Apartado · ${esc(textoVence(r))}</span>`) : '<span class="sec">Pagado de una</span>'}
         ${conOrden && r.orden_numero ? ` · Orden <a href="#/orden/${esc(r.orden_id)}">${esc(r.orden_numero)}</a>` : ''}${r.registrado_por ? ` · ${esc(r.registrado_por)}` : ''}</small>
+      ${r.no_sirvio ? `<small class="${r.no_sirvio === 'devuelto' ? 'sec' : 'rojo'}">${r.no_sirvio === 'devuelto' ? '↩ No sirvió · se devolvió al proveedor (no cuenta como gasto)' : '✕ No sirvió · se perdió (cuenta como gasto)'}</small>` : ''}
       ${r.notas ? `<small class="sec">${esc(r.notas)}</small>` : ''}
       <div class="fotos mini-fotos" data-fotos-de="${esc(r.id)}"></div>
     </li>`).join('')}</ul>`;

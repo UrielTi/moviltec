@@ -519,7 +519,9 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
       <p>${esc(o.falla || '—')}</p>
       ${o.diagnostico ? `<p class="sec">Diagnóstico: ${esc(o.diagnostico)}</p>` : ''}
       ${M.problemasDe(o).length ? `<p class="sec">Otros problemas:</p><ul class="problemas-orden sec">${M.problemasDe(o).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${M.intentosDe(o).length ? `<p class="sec">Lo que se ha intentado:</p><ol class="intentos">${M.intentosDe(o).map((i) => `<li><span class="tachado">${esc(i.antes || '—')}</span> <span class="rojo">· ${esc(i.que_paso || 'No funcionó')}</span>${i.detalle ? `<small class="sec"> · ${esc(i.detalle)}</small>` : ''}<br><small class="sec">${esc(M.fecha(i.fecha))}${i.autor ? ' · ' + esc(i.autor) : ''}${i.monto !== i.monto_antes ? ` · valor ${esc(M.pesos(i.monto_antes))} → ${esc(M.pesos(i.monto))}` : ''}</small></li>`).join('')}</ol>` : ''}
       ${o.estado === 'diagnosticado' ? `<button class="btn sec" id="b-diag">Corregir diagnóstico o valor</button>` : ''}
+      ${['diagnosticado', 'esperando_repuesto', 'en_reparacion', 'demorado', 'listo', 'sin_reclamar'].includes(o.estado) ? `<button class="btn sec" id="b-plan">No funcionó: probar otra cosa</button>` : ''}
       ${o.repuestos ? `<p class="sec">Repuestos: ${esc(o.repuestos)}</p>` : ''}
     </div>
     <div class="tarjeta-plana">
@@ -622,6 +624,7 @@ export async function vistaOrden(el, id, q = new URLSearchParams()) {
     const e = eventos.find((x) => x.id === b.dataset.quitar);
     if (e && (await quitarPago(id, e, !!b.dataset.doble))) vistaOrden(el, id);
   });
+  $('#b-plan', el)?.addEventListener('click', () => cambiarPlan(id, el));
   $('#b-diag', el)?.addEventListener('click', async () => {
     const actual = await db.obtener('ordenes', id);
     const d = await pedirDiagnostico(actual);
@@ -872,6 +875,83 @@ export function pedirDiagnostico(o) {
       ok({ diagnostico, problemas, ...(monto ? { monto } : {}) });
     });
   });
+}
+
+/**
+ * Lo que se intentó no funcionó (o salió malo el repuesto, o apareció otra falla): se anota el intento,
+ * qué se va a probar ahora, qué pasa con los repuestos que no sirvieron y si cambia el valor.
+ * Devuelve lo que hay que guardar o null si se cancela.
+ */
+export function pedirCambioPlan(o, reps) {
+  return new Promise((ok) => {
+    let listo = false;
+    const usados = reps.filter((r) => !r.borrado && !r.no_sirvio);
+    const montoAntes = Number(o.monto) || 0;
+    const { el: h, cerrar } = hoja(`<h3>Probar otra cosa</h3>
+      <form class="pila" novalidate>
+        <p class="sec chico">${esc(o.numero || '')} · lo que se intentó: <b>${esc(o.diagnostico || o.falla || 'sin diagnóstico')}</b></p>
+        <span class="lbl">¿Qué pasó?</span>
+        ${chips('quepaso', M.QUE_PASO, 'No funcionó')}
+        <textarea class="campo" name="detalle" rows="2" placeholder="Ej. cambiamos el pin y sigue sin cargar"></textarea>
+        ${usados.length ? `<span class="lbl">Repuestos de esta orden</span>
+          ${usados.map((r) => `<div class="rep-decision"><span><b>${esc(r.descripcion)}</b> <small class="sec">${esc(M.pesos(r.costo))}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}</small></span>
+            ${chips('rep_' + r.id, [['queda', 'Sirve, se queda'], ['devuelto', 'No sirvió: lo devuelvo'], ['perdido', 'No sirvió: se perdió']], 'queda')}</div>`).join('')}
+          <p class="sec chico">Si lo devuelves al proveedor no cuenta como gasto (ni como deuda si era apartado). Si se perdió, sí cuenta.</p>` : ''}
+        <label class="lbl">¿Qué vamos a probar ahora?<textarea class="campo" name="ahora" rows="3" placeholder="Ej. cambiar el IC de carga"></textarea></label>
+        <label class="lbl">Total a cobrar<input class="campo grande" name="monto" inputmode="numeric" placeholder="$" value="${montoAntes || ''}"></label>
+        <p class="sec chico" id="cp-nota"></p>
+        <button class="btn">Guardar y seguir</button>
+      </form>`, { alCerrar: () => { if (!listo) ok(null); } });
+    const f = h.querySelector('form');
+    activarChips(h);
+    const nota = () => {
+      const nuevo = numero(f.monto.value);
+      $('#cp-nota', h).textContent = nuevo && nuevo !== montoAntes
+        ? `El valor cambia de ${M.pesos(montoAntes)} a ${M.pesos(nuevo)}: el equipo queda en "Diagnóstico" hasta que el cliente autorice.`
+        : 'El valor sigue igual: el equipo sigue en reparación.';
+    };
+    f.monto.addEventListener('input', nota); nota();
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ahora = f.ahora.value.trim();
+      if (!ahora) return toast('Escribe qué se va a probar ahora', 'error');
+      const decisiones = Object.fromEntries(usados.map((r) => [r.id, leerChips(h, 'rep_' + r.id)]).filter(([, v]) => v && v !== 'queda'));
+      listo = true; cerrar();
+      ok({ que_paso: leerChips(h, 'quepaso') || 'No funcionó', detalle: f.detalle.value.trim(), ahora, monto: numero(f.monto.value) || montoAntes, decisiones });
+    });
+  });
+}
+
+/** Guarda el cambio de plan: intento en la orden, repuestos que no sirvieron, historial y aviso al cliente. */
+async function cambiarPlan(id, el) {
+  const actual = await db.obtener('ordenes', id);
+  const reps = (await N.lista('repuestos')).filter((r) => r.orden_id === id);
+  const d = await pedirCambioPlan(actual, reps);
+  if (!d) return;
+  const quien = N.estado.dispositivo?.nombre || '', ahora = N.ahora();
+  const montoAntes = Number(actual.monto) || 0;
+  const cambiaValor = d.monto !== montoAntes;
+  const intento = { fecha: ahora, autor: quien, antes: actual.diagnostico || actual.falla || '', que_paso: d.que_paso, detalle: d.detalle, ahora: d.ahora, monto_antes: montoAntes, monto: d.monto };
+  const devueltos = [];
+  for (const [rid, decision] of Object.entries(d.decisiones)) {
+    const r = await db.obtener('repuestos', rid);
+    if (!r) continue;
+    await N.guardar('repuestos', { ...r, no_sirvio: decision, no_sirvio_en: ahora });
+    devueltos.push(`${r.descripcion} ${decision === 'devuelto' ? 'se devuelve' : 'se perdió'}`);
+  }
+  const estado = cambiaValor ? 'diagnosticado' : (M.esListo(actual.estado) ? 'en_reparacion' : actual.estado);
+  await N.guardar('ordenes', { ...actual, diagnostico: d.ahora, monto: d.monto, estado, intentos: [...M.intentosDe(actual), intento],
+    ...(estado !== actual.estado && M.esListo(actual.estado) ? { listo_en: null } : {}) });
+  const texto = `${d.que_paso}: ${intento.antes || 'lo intentado'}${d.detalle ? ` (${d.detalle})` : ''}. Ahora: ${d.ahora}`
+    + (devueltos.length ? ` · Repuestos: ${devueltos.join(', ')}` : '') + (cambiaValor ? ` · valor ${M.pesos(montoAntes)} → ${M.pesos(d.monto)}` : '');
+  await N.guardar('eventos', { orden_id: id, tipo: 'intento', fecha: ahora, autor: quien, texto });
+  if (estado !== actual.estado) await N.guardar('eventos', { orden_id: id, tipo: 'estado', estado, fecha: ahora + 1, autor: quien, texto: M.ESTADOS[estado] });
+  await vistaOrden(el, id);
+  const o = await db.obtener('ordenes', id);
+  if (!M.tieneContacto(o.cliente)) return toast('Cambio guardado', 'ok');
+  if (await confirmar(cambiaValor ? 'Cambió el valor. ¿Avisarle al cliente para que autorice?' : 'Cambio guardado. ¿Contarle al cliente?', 'Avisar', 'No avisar')) {
+    abrirMensajeria({ tipo: 'orden', registro: o, plantilla: 'cambio' });
+  }
 }
 
 export async function ponerEstado(o, estado, el, alTerminar = null) {
